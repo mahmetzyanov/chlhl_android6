@@ -115,6 +115,40 @@ class LeagueRepository(
         )
     }
 
+    suspend fun syncStandingsOnly(): Result<Int> = syncMutex.withLock {
+        val prefs = preferencesRepository.currentPreferences()
+        _syncState.value = SyncState.Syncing
+        return@withLock scraperService.fetchStandings(prefs.siteBaseUrl).fold(
+            onSuccess = { (parsedDivisions, parsedStandings) ->
+                val derivedTeams = parsedStandings.map { row ->
+                    Team(
+                        id = row.teamId,
+                        name = row.teamName,
+                        logoUrl = row.teamLogoUrl,
+                        divisionId = row.divisionId,
+                        divisionName = row.divisionName,
+                        rank = row.rank,
+                        points = row.points
+                    )
+                }
+                dao.replaceStandings(
+                    divisions = parsedDivisions.map { it.toEntity() },
+                    teams = derivedTeams.map { it.toEntity() },
+                    standings = parsedStandings.map { it.toEntity() }
+                )
+                val now = System.currentTimeMillis()
+                preferencesRepository.setLastSyncMillis(now)
+                _syncState.value = SyncState.Success(now)
+                Result.success(parsedStandings.size)
+            },
+            onFailure = { error ->
+                val message = formatUserError(error, prefs.siteBaseUrl)
+                _syncState.value = SyncState.Error(message = message, failedAtMillis = System.currentTimeMillis())
+                Result.failure(IllegalStateException(message, error))
+            }
+        )
+    }
+
     suspend fun refreshMatchDetail(match: HockeyMatch) {
         if (match.sourceUrl.isBlank()) return
         scraperService.fetchMatchDetail(match).onSuccess { updated ->

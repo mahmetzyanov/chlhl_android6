@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 interface ChlhlScraperService {
     suspend fun fetchFullSnapshot(baseUrl: String = ChlhlSiteConfig.DEFAULT_BASE_URL): Result<LeagueDataset>
     suspend fun fetchMatches(baseUrl: String = ChlhlSiteConfig.DEFAULT_BASE_URL): Result<List<HockeyMatch>>
+    suspend fun fetchStandings(baseUrl: String = ChlhlSiteConfig.DEFAULT_BASE_URL): Result<Pair<List<Division>, List<StandingRow>>>
     suspend fun fetchPlayers(baseUrl: String = ChlhlSiteConfig.DEFAULT_BASE_URL): Result<List<Player>>
     suspend fun fetchMatchDetail(match: HockeyMatch): Result<HockeyMatch>
     suspend fun fetchPlayerDetail(player: Player): Result<Player>
@@ -122,6 +123,36 @@ class ChlhlJsoupService(
             Result.success(unique)
         }
     }
+
+    override suspend fun fetchStandings(baseUrl: String): Result<Pair<List<Division>, List<StandingRow>>> =
+        withContext(Dispatchers.IO) {
+            val homeResult = fetchHomePage(baseUrl)
+            if (homeResult.isFailure) {
+                return@withContext Result.failure(
+                    homeResult.exceptionOrNull() ?: IOException("Не удалось подключиться к $baseUrl")
+                )
+            }
+            val (resolvedBase, homeHtml) = homeResult.getOrThrow()
+            val discovered = parser.discoverNavigationLinks(homeHtml, resolvedBase)
+
+            val divisionsMap = linkedMapOf<String, Division>()
+            val rows = mutableListOf<StandingRow>()
+
+            val (homeDivs, homeRows) = parser.parseStandings(homeHtml, resolvedBase)
+            homeDivs.forEach { divisionsMap[it.id] = it }
+            rows.addAll(homeRows)
+
+            val (pageDivs, pageRows) = fetchStandingsFromCandidates(resolvedBase, discovered.standingsUrls)
+            pageDivs.forEach { divisionsMap[it.id] = it }
+            rows.addAll(pageRows)
+
+            val uniqueRows = rows.distinctBy { it.id }
+            if (uniqueRows.isEmpty()) {
+                Result.failure(IOException("На сайте $resolvedBase не удалось найти турнирную таблицу"))
+            } else {
+                Result.success(divisionsMap.values.toList() to uniqueRows)
+            }
+        }
 
     override suspend fun fetchPlayers(baseUrl: String): Result<List<Player>> = withContext(Dispatchers.IO) {
         val homeResult = fetchHomePage(baseUrl)

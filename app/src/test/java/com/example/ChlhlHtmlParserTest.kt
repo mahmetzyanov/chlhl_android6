@@ -213,4 +213,30 @@ class ChlhlHtmlParserTest {
         assertEquals(2, teams.size)
         assertEquals("https://www.chlhl.ru/team/traktor", teams[0].first)
     }
+
+    @Test
+    fun parseStandings_supportsSeparateGoalsForAndAgainstColumns() {
+        val html = """
+            <html><body>
+              <h3>Дивизион Мастер</h3>
+              <table class="league-table">
+                <thead>
+                  <tr><th>№</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>ЗШ</th><th>ПШ</th><th>О</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>1</td><td>Челябинские Тигры</td><td>10</td><td>8</td><td>2</td><td>42</td><td>19</td><td>16</td></tr>
+                </tbody>
+              </table>
+            </body></html>
+        """.trimIndent()
+
+        val (divisions, rows) = parser.parseStandings(html, baseUrl)
+        assertEquals(1, divisions.size)
+        assertEquals("Дивизион Мастер", divisions[0].name)
+        assertEquals(1, rows.size)
+        assertEquals(42, rows[0].goalsFor)
+        assertEquals(19, rows[0].goalsAgainst)
+        assertEquals(23, rows[0].goalDiff)
+        assertEquals(16, rows[0].points)
+    }
 }

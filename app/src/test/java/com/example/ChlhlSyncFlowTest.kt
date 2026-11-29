@@ -68,6 +68,8 @@ class ChlhlSyncFlowTest {
     ) : ChlhlScraperService {
         override suspend fun fetchFullSnapshot(baseUrl: String): Result<LeagueDataset> = Result.success(dataset)
         override suspend fun fetchMatches(baseUrl: String): Result<List<HockeyMatch>> = Result.success(dataset.matches)
+        override suspend fun fetchStandings(baseUrl: String): Result<Pair<List<Division>, List<StandingRow>>> =
+            Result.success(dataset.divisions to dataset.standings)
         override suspend fun fetchPlayers(baseUrl: String): Result<List<Player>> = Result.success(dataset.players)
         override suspend fun fetchMatchDetail(match: HockeyMatch): Result<HockeyMatch> = Result.success(match)
         override suspend fun fetchPlayerDetail(player: Player): Result<Player> = Result.success(player)
@@ -123,8 +125,18 @@ class ChlhlSyncFlowTest {
         assertEquals(1, dao.observePlayers().first().size)
         assertEquals(14, dao.observePlayers().first().first().toDomain().points)
 
+        val (divisions, standings) = scraper.fetchStandings().getOrThrow()
+        dao.replaceStandings(
+            divisions = divisions.map { it.toEntity() },
+            teams = dataset.teams.map { it.toEntity() },
+            standings = standings.map { it.toEntity() }
+        )
+        assertEquals(1, dao.observeStandings().first().size)
+        assertEquals(20, dao.observeStandings().first().first().toDomain().points)
+
         dao.clearAll()
         assertTrue(dao.observeMatches().first().isEmpty())
+        assertTrue(dao.observeStandings().first().isEmpty())
         assertTrue(dao.observePlayers().first().isEmpty())
     }
 }

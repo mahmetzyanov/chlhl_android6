@@ -22,17 +22,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +68,10 @@ import com.example.ui.theme.TabularStatStyle
 import com.example.ui.viewmodel.LeagueSubTab
 import com.example.ui.viewmodel.MainUiState
 
+private enum class StandingsSortColumn {
+    RANK, GAMES, WINS, LOSSES, DIFF, POINTS
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LeagueScreen(
@@ -62,6 +79,7 @@ fun LeagueScreen(
     onSelectDivision: (String?) -> Unit,
     onSelectSubTab: (LeagueSubTab) -> Unit,
     onRefresh: () -> Unit,
+    onSyncStandings: () -> Unit,
     onTeamClick: (String) -> Unit,
     onPlayerClick: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -71,14 +89,14 @@ fun LeagueScreen(
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
-        onRefresh = onRefresh,
+        onRefresh = if (state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS) onSyncStandings else onRefresh,
         modifier = modifier.fillMaxSize()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             SyncErrorBanner(
                 syncState = state.syncState,
                 lastSyncMillis = state.preferences.lastSyncMillis,
-                onRetry = onRefresh
+                onRetry = if (state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS) onSyncStandings else onRefresh
             )
 
             if (state.divisions.isNotEmpty()) {
@@ -122,9 +140,10 @@ fun LeagueScreen(
                 state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS -> {
                     StandingsTableContent(
                         rows = state.filteredStandings,
+                        favoriteTeamIds = state.preferences.favoriteTeamIds,
                         siteBaseUrl = state.preferences.siteBaseUrl,
                         isRefreshing = state.isRefreshing,
-                        onRefresh = onRefresh,
+                        onSyncStandings = onSyncStandings,
                         onTeamClick = onTeamClick
                     )
                 }
@@ -154,32 +173,139 @@ fun LeagueScreen(
 @Composable
 private fun StandingsTableContent(
     rows: List<StandingRow>,
+    favoriteTeamIds: Set<String>,
     siteBaseUrl: String,
     isRefreshing: Boolean,
-    onRefresh: () -> Unit,
+    onSyncStandings: () -> Unit,
     onTeamClick: (String) -> Unit
 ) {
     if (rows.isEmpty()) {
         EmptyDataCard(
-            title = "Турнирная таблица",
-            description = "Таблицы по дивизионам появятся после синхронизации с $siteBaseUrl.",
+            title = "Турнирная таблица ЧЛХЛ",
+            description = "Таблица с командами, играми, победами, поражениями и очками загружается с $siteBaseUrl через Jsoup и сохраняется в локальную базу Room.",
             siteBaseUrl = siteBaseUrl,
             isRefreshing = isRefreshing,
-            onRefreshClick = onRefresh
+            onRefreshClick = onSyncStandings
         )
         return
     }
 
     val extended = LocalChlhlColors.current
     val horizontalScroll = rememberScrollState()
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var sortColumn by rememberSaveable { mutableStateOf(StandingsSortColumn.RANK) }
+    var sortAscending by rememberSaveable { mutableStateOf(true) }
+
+    fun onHeaderClick(column: StandingsSortColumn) {
+        if (sortColumn == column) {
+            sortAscending = !sortAscending
+        } else {
+            sortColumn = column
+            sortAscending = column == StandingsSortColumn.RANK || column == StandingsSortColumn.LOSSES
+        }
+    }
+
+    val displayedRows = rows
+        .filter { queryMatch(it.teamName, searchQuery) }
+        .let { list ->
+            val comparator = when (sortColumn) {
+                StandingsSortColumn.RANK -> compareBy<StandingRow> { it.rank }
+                StandingsSortColumn.GAMES -> compareBy<StandingRow> { it.gamesPlayed }
+                StandingsSortColumn.WINS -> compareBy<StandingRow> { it.wins + it.overtimeWins }
+                StandingsSortColumn.LOSSES -> compareBy<StandingRow> { it.losses + it.overtimeLosses }
+                StandingsSortColumn.DIFF -> compareBy<StandingRow> { it.goalDiff }
+                StandingsSortColumn.POINTS -> compareBy<StandingRow> { it.points }
+            }
+            if (sortAscending) list.sortedWith(comparator) else list.sortedWith(comparator.reversed())
+        }
+
+    val leader = rows.minByOrNull { it.rank }
+    val bestAttack = rows.maxByOrNull { it.goalsFor }
+    val bestDefense = rows.filter { it.gamesPlayed > 0 }.minByOrNull { it.goalsAgainst }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag("standings_list"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (leader != null) {
+            item(key = "standings_highlights") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HighlightMetricCard(
+                        title = "Лидер",
+                        teamName = leader.teamName,
+                        metric = "${leader.points} очк.",
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (bestAttack != null) {
+                        HighlightMetricCard(
+                            title = "Атака",
+                            teamName = bestAttack.teamName,
+                            metric = "${bestAttack.goalsFor} шайб",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (bestDefense != null) {
+                        HighlightMetricCard(
+                            title = "Оборона",
+                            teamName = bestDefense.teamName,
+                            metric = "${bestDefense.goalsAgainst} проп.",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "standings_controls") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Поиск команды") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Очистить поиск")
+                            }
+                        }
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("standings_search_input")
+                )
+                OutlinedButton(
+                    onClick = onSyncStandings,
+                    enabled = !isRefreshing,
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .height(54.dp)
+                        .testTag("standings_refresh_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Обновить таблицу",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
         item(key = "table_card") {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -194,86 +320,137 @@ private fun StandingsTableContent(
                             .padding(vertical = 10.dp, horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
+                        SortableHeaderCell(
                             text = "М",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(26.dp),
-                            textAlign = TextAlign.Center
+                            width = 28.dp,
+                            active = sortColumn == StandingsSortColumn.RANK,
+                            ascending = sortAscending,
+                            onClick = { onHeaderClick(StandingsSortColumn.RANK) }
                         )
                         Text(
                             text = "Команда",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(138.dp)
+                            modifier = Modifier.width(140.dp)
                         )
                         Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
-                            TableHeaderCell("И", 34.dp)
-                            TableHeaderCell("В", 34.dp)
+                            SortableHeaderCell(
+                                text = "И",
+                                width = 36.dp,
+                                active = sortColumn == StandingsSortColumn.GAMES,
+                                ascending = sortAscending,
+                                onClick = { onHeaderClick(StandingsSortColumn.GAMES) }
+                            )
+                            SortableHeaderCell(
+                                text = "В",
+                                width = 36.dp,
+                                active = sortColumn == StandingsSortColumn.WINS,
+                                ascending = sortAscending,
+                                onClick = { onHeaderClick(StandingsSortColumn.WINS) }
+                            )
                             TableHeaderCell("ВО", 36.dp)
-                            TableHeaderCell("П", 34.dp)
+                            SortableHeaderCell(
+                                text = "П",
+                                width = 36.dp,
+                                active = sortColumn == StandingsSortColumn.LOSSES,
+                                ascending = sortAscending,
+                                onClick = { onHeaderClick(StandingsSortColumn.LOSSES) }
+                            )
                             TableHeaderCell("ПО", 36.dp)
                             TableHeaderCell("Ш", 58.dp)
-                            TableHeaderCell("+/-", 42.dp)
-                            TableHeaderCell("О", 38.dp, highlighted = true)
+                            SortableHeaderCell(
+                                text = "+/-",
+                                width = 44.dp,
+                                active = sortColumn == StandingsSortColumn.DIFF,
+                                ascending = sortAscending,
+                                onClick = { onHeaderClick(StandingsSortColumn.DIFF) }
+                            )
+                            SortableHeaderCell(
+                                text = "О",
+                                width = 42.dp,
+                                highlighted = true,
+                                active = sortColumn == StandingsSortColumn.POINTS,
+                                ascending = sortAscending,
+                                onClick = { onHeaderClick(StandingsSortColumn.POINTS) }
+                            )
                         }
                     }
 
-                    rows.forEachIndexed { index, row ->
-                        if (index > 0) {
-                            HorizontalDivider(color = extended.cardBorder)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onTeamClick(row.teamId) }
-                                .padding(vertical = 10.dp, horizontal = 10.dp)
-                                .testTag("standing_row_${row.teamId}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(
-                                        if (row.isPlayoffZone) extended.playoffAccent else MaterialTheme.colorScheme.outlineVariant
-                                    )
-                            )
-                            Text(
-                                text = row.rank.toString(),
-                                style = TabularStatStyle.copy(fontWeight = FontWeight.Bold),
-                                modifier = Modifier.width(23.dp),
-                                textAlign = TextAlign.Center
-                            )
+                    if (displayedRows.isEmpty()) {
+                        Text(
+                            text = "Команды по запросу «$searchQuery» не найдены",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    } else {
+                        displayedRows.forEachIndexed { index, row ->
+                            if (index > 0) {
+                                HorizontalDivider(color = extended.cardBorder)
+                            }
+                            val isFavorite = row.teamId in favoriteTeamIds
                             Row(
-                                modifier = Modifier.width(138.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onTeamClick(row.teamId) }
+                                    .padding(vertical = 10.dp, horizontal = 10.dp)
+                                    .testTag("standing_row_${row.teamId}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TeamLogoBadge(
-                                    teamName = row.teamName,
-                                    logoUrl = row.teamLogoUrl,
-                                    size = 24.dp
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(
+                                            if (row.isPlayoffZone) extended.playoffAccent else MaterialTheme.colorScheme.outlineVariant
+                                        )
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = row.teamName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = row.rank.toString(),
+                                    style = TabularStatStyle.copy(fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.width(25.dp),
+                                    textAlign = TextAlign.Center
                                 )
-                            }
-                            Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
-                                TableStatCell(row.gamesPlayed.toString(), 34.dp)
-                                TableStatCell(row.wins.toString(), 34.dp)
-                                TableStatCell(row.overtimeWins.toString(), 36.dp)
-                                TableStatCell(row.losses.toString(), 34.dp)
-                                TableStatCell(row.overtimeLosses.toString(), 36.dp)
-                                TableStatCell("${row.goalsFor}-${row.goalsAgainst}", 58.dp)
-                                val diffText = if (row.goalDiff > 0) "+${row.goalDiff}" else row.goalDiff.toString()
-                                TableStatCell(diffText, 42.dp)
-                                TableStatCell(row.points.toString(), 38.dp, highlighted = true)
+                                Row(
+                                    modifier = Modifier.width(140.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TeamLogoBadge(
+                                        teamName = row.teamName,
+                                        logoUrl = row.teamLogoUrl,
+                                        size = 24.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = row.teamName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isFavorite) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isFavorite) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.Star,
+                                            contentDescription = "Избранная команда",
+                                            tint = extended.awardGold,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
+                                    TableStatCell(row.gamesPlayed.toString(), 36.dp)
+                                    TableStatCell(row.wins.toString(), 36.dp)
+                                    TableStatCell(row.overtimeWins.toString(), 36.dp)
+                                    TableStatCell(row.losses.toString(), 36.dp)
+                                    TableStatCell(row.overtimeLosses.toString(), 36.dp)
+                                    TableStatCell("${row.goalsFor}-${row.goalsAgainst}", 58.dp)
+                                    val diffText = if (row.goalDiff > 0) "+${row.goalDiff}" else row.goalDiff.toString()
+                                    TableStatCell(diffText, 44.dp)
+                                    TableStatCell(row.points.toString(), 42.dp, highlighted = true)
+                                }
                             }
                         }
                     }
@@ -294,13 +471,78 @@ private fun StandingsTableContent(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Зона плей-офф · Нажмите на команду для просмотра состава",
+                    text = "Зона плей-офф · Нажмите на заголовок столбца для сортировки или на команду для состава",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
     }
+}
+
+private fun queryMatch(name: String, query: String): Boolean {
+    val q = query.trim().lowercase()
+    return q.isBlank() || name.lowercase().contains(q)
+}
+
+@Composable
+private fun HighlightMetricCard(
+    title: String,
+    teamName: String,
+    metric: String,
+    modifier: Modifier = Modifier
+) {
+    val extended = LocalChlhlColors.current
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, extended.cardBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = teamName,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = metric,
+                style = TabularStatStyle.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortableHeaderCell(
+    text: String,
+    width: Dp,
+    active: Boolean,
+    ascending: Boolean,
+    onClick: () -> Unit,
+    highlighted: Boolean = false
+) {
+    val arrow = if (active) (if (ascending) "↑" else "↓") else ""
+    Text(
+        text = "$text$arrow",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = if (active || highlighted) FontWeight.Bold else FontWeight.Medium,
+        color = if (active || highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .width(width)
+            .clickable(onClick = onClick),
+        textAlign = TextAlign.Center
+    )
 }
 
 @Composable

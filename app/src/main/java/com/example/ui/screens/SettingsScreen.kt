@@ -59,6 +59,7 @@ fun SettingsScreen(
     onSiteUrlSave: (String) -> Unit,
     onSyncAll: () -> Unit,
     onSyncMatchesOnly: () -> Unit,
+    onSyncStandingsOnly: () -> Unit,
     onSyncPlayersOnly: () -> Unit,
     onClearCache: () -> Unit,
     modifier: Modifier = Modifier
@@ -218,7 +219,7 @@ fun SettingsScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
                                 onClick = {
@@ -226,12 +227,27 @@ fun SettingsScreen(
                                     onSyncMatchesOnly()
                                 },
                                 enabled = !syncState.isLoading,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("settings_sync_matches_btn")
                             ) {
-                                Text("Только матчи")
+                                Text("Матчи")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    cacheClearedNote = false
+                                    onSyncStandingsOnly()
+                                },
+                                enabled = !syncState.isLoading,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_sync_standings_btn")
+                            ) {
+                                Text("Таблица")
                             }
                             OutlinedButton(
                                 onClick = {
@@ -239,12 +255,13 @@ fun SettingsScreen(
                                     onSyncPlayersOnly()
                                 },
                                 enabled = !syncState.isLoading,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("settings_sync_players_btn")
                             ) {
-                                Text("Только игроки")
+                                Text("Игроки")
                             }
                         }
                     }

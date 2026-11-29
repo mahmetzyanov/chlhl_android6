@@ -42,6 +42,9 @@ data class FilterState(
     val selectedMatchDivisionId: String? = null,
     val selectedArena: String? = null,
     val selectedMatchTeamId: String? = null,
+    val selectedDateLabel: String? = null,
+    val matchSearchQuery: String = "",
+    val onlyFavoriteTeamsInMatches: Boolean = false,
     val selectedLeagueDivisionId: String? = null,
     val selectedLeagueSubTab: LeagueSubTab = LeagueSubTab.STANDINGS,
     val playerSearchQuery: String = "",
@@ -62,23 +65,20 @@ data class MainUiState(
 ) {
     val isRefreshing: Boolean get() = syncState is SyncState.Syncing
     val hasAnyData: Boolean get() = matches.isNotEmpty() || standings.isNotEmpty() || players.isNotEmpty() || teams.isNotEmpty()
+    val upcomingMatchesCount: Int get() = matches.count { it.status == MatchStatus.UPCOMING || it.status == MatchStatus.POSTPONED }
     val liveMatchesCount: Int get() = matches.count { it.status == MatchStatus.LIVE }
+    val finishedMatchesCount: Int get() = matches.count { it.status == MatchStatus.FINISHED }
 
     val availableArenas: List<String>
         get() = matches.map { it.arenaName }.filter { it.isNotBlank() }.distinct().sorted()
 
-    val filteredMatches: List<HockeyMatch>
+    private val tabScopedMatches: List<HockeyMatch>
         get() = matches.filter { m ->
-            val statusMatches = when (filters.selectedMatchTab) {
+            when (filters.selectedMatchTab) {
                 MatchTab.UPCOMING -> m.status == MatchStatus.UPCOMING || m.status == MatchStatus.POSTPONED
                 MatchTab.LIVE -> m.status == MatchStatus.LIVE
                 MatchTab.PAST -> m.status == MatchStatus.FINISHED
             }
-            val divisionMatches = filters.selectedMatchDivisionId == null || m.divisionId == filters.selectedMatchDivisionId
-            val arenaMatches = filters.selectedArena == null || m.arenaName == filters.selectedArena
-            val teamMatches = filters.selectedMatchTeamId == null ||
-                m.homeTeamId == filters.selectedMatchTeamId || m.awayTeamId == filters.selectedMatchTeamId
-            statusMatches && divisionMatches && arenaMatches && teamMatches
         }.let { list ->
             if (filters.selectedMatchTab == MatchTab.PAST) {
                 list.sortedByDescending { it.startEpochMillis }
@@ -86,6 +86,36 @@ data class MainUiState(
                 list.sortedBy { it.startEpochMillis }
             }
         }
+
+    val availableDatesForTab: List<Pair<String, Int>>
+        get() = tabScopedMatches
+            .groupBy { it.dateLabel }
+            .entries
+            .map { it.key to it.value.size }
+
+    val filteredMatches: List<HockeyMatch>
+        get() {
+            val query = filters.matchSearchQuery.trim().lowercase()
+            return tabScopedMatches.filter { m ->
+                val divisionMatches = filters.selectedMatchDivisionId == null || m.divisionId == filters.selectedMatchDivisionId
+                val arenaMatches = filters.selectedArena == null || m.arenaName == filters.selectedArena
+                val teamMatches = filters.selectedMatchTeamId == null ||
+                    m.homeTeamId == filters.selectedMatchTeamId || m.awayTeamId == filters.selectedMatchTeamId
+                val dateMatches = filters.selectedDateLabel == null || m.dateLabel == filters.selectedDateLabel
+                val favMatches = !filters.onlyFavoriteTeamsInMatches ||
+                    m.homeTeamId in preferences.favoriteTeamIds ||
+                    m.awayTeamId in preferences.favoriteTeamIds
+                val queryMatches = query.isBlank() ||
+                    m.homeTeamName.lowercase().contains(query) ||
+                    m.awayTeamName.lowercase().contains(query) ||
+                    m.arenaName.lowercase().contains(query) ||
+                    m.divisionName.lowercase().contains(query)
+                divisionMatches && arenaMatches && teamMatches && dateMatches && favMatches && queryMatches
+            }
+        }
+
+    val groupedFilteredMatches: Map<String, List<HockeyMatch>>
+        get() = filteredMatches.groupBy { it.dateLabel }
 
     val activeLeagueDivisionId: String?
         get() = filters.selectedLeagueDivisionId ?: divisions.firstOrNull()?.id
@@ -228,7 +258,7 @@ class MainViewModel(
     }
 
     fun selectMatchTab(tab: MatchTab) {
-        filterState.update { it.copy(selectedMatchTab = tab) }
+        filterState.update { it.copy(selectedMatchTab = tab, selectedDateLabel = null) }
     }
 
     fun selectMatchDivision(divisionId: String?) {
@@ -243,12 +273,27 @@ class MainViewModel(
         filterState.update { it.copy(selectedMatchTeamId = teamId) }
     }
 
+    fun selectMatchDate(dateLabel: String?) {
+        filterState.update { it.copy(selectedDateLabel = dateLabel) }
+    }
+
+    fun updateMatchSearch(query: String) {
+        filterState.update { it.copy(matchSearchQuery = query) }
+    }
+
+    fun toggleFavoriteTeamsInMatches() {
+        filterState.update { it.copy(onlyFavoriteTeamsInMatches = !it.onlyFavoriteTeamsInMatches) }
+    }
+
     fun clearMatchFilters() {
         filterState.update {
             it.copy(
                 selectedMatchDivisionId = null,
                 selectedArena = null,
-                selectedMatchTeamId = null
+                selectedMatchTeamId = null,
+                selectedDateLabel = null,
+                matchSearchQuery = "",
+                onlyFavoriteTeamsInMatches = false
             )
         }
     }

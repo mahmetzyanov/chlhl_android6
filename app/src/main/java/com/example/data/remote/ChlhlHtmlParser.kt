@@ -320,11 +320,13 @@ class ChlhlHtmlParser {
             divisions[divisionId] = Division(id = divisionId, name = divisionName)
 
             val gamesIdx = headers.indexOfFirst { it == "и" || it.contains("игр") }
-            val winsIdx = headers.indexOfFirst { it == "в" || it.startsWith("выиг") }
+            val winsIdx = headers.indexOfFirst { it == "в" || it.startsWith("выиг") || it.startsWith("побед") }
             val otWinsIdx = headers.indexOfFirst { it == "во" || it == "вб" || it.contains("во/вб") }
             val lossesIdx = headers.indexOfFirst { it == "п" || it.startsWith("пораж") }
             val otLossesIdx = headers.indexOfFirst { it == "по" || it == "пб" || it.contains("по/пб") }
             val goalsIdx = headers.indexOfFirst { it == "ш" || it.contains("шайб") || it.contains("з-п") }
+            val goalsForIdx = headers.indexOfFirst { it == "зш" || it == "з" || it.contains("забит") }
+            val goalsAgainstIdx = headers.indexOfFirst { it == "пш" || it.contains("пропущ") }
             val rankIdx = headers.indexOfFirst { it == "м" || it == "#" || it == "№" || it.contains("мест") }
 
             val rows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
@@ -347,8 +349,12 @@ class ChlhlHtmlParser {
 
                 val goalsText = cells.getOrNull(goalsIdx)?.text()?.trim().orEmpty()
                 val goalsMatch = scoreRegex.find(goalsText)
-                val goalsFor = goalsMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                val goalsAgainst = goalsMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                val goalsFor = goalsMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: cells.getOrNull(goalsForIdx)?.text()?.trim()?.toIntOrNull()
+                    ?: 0
+                val goalsAgainst = goalsMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+                    ?: cells.getOrNull(goalsAgainstIdx)?.text()?.trim()?.toIntOrNull()
+                    ?: 0
                 val isPlayoff = row.hasClass("playoff") || rank <= 4
 
                 val teamId = stableId("team", teamName)

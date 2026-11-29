@@ -239,10 +239,16 @@ private fun ChlhlAppShell(
                                 onSelectTab = viewModel::selectMatchTab,
                                 onSelectDivision = viewModel::selectMatchDivision,
                                 onSelectArena = viewModel::selectArena,
+                                onSelectDate = viewModel::selectMatchDate,
+                                onSearchChange = viewModel::updateMatchSearch,
+                                onToggleFavoriteTeamsOnly = viewModel::toggleFavoriteTeamsInMatches,
                                 onClearFilters = viewModel::clearMatchFilters,
                                 onRefresh = viewModel::refreshNow,
                                 onMatchClick = { matchId ->
                                     navController.navigate(MatchDetailRoute(matchId))
+                                },
+                                onTeamClick = { teamId ->
+                                    navController.navigate(TeamDetailRoute(teamId))
                                 }
                             )
                         }
@@ -253,6 +259,7 @@ private fun ChlhlAppShell(
                                 onSelectDivision = viewModel::selectLeagueDivision,
                                 onSelectSubTab = viewModel::selectLeagueSubTab,
                                 onRefresh = viewModel::refreshNow,
+                                onSyncStandings = syncViewModel::syncStandingsOnly,
                                 onTeamClick = { teamId ->
                                     navController.navigate(TeamDetailRoute(teamId))
                                 },
@@ -359,6 +366,7 @@ private fun ChlhlAppShell(
                                 onSiteUrlSave = syncViewModel::setSiteBaseUrl,
                                 onSyncAll = syncViewModel::syncAll,
                                 onSyncMatchesOnly = syncViewModel::syncMatchesOnly,
+                                onSyncStandingsOnly = syncViewModel::syncStandingsOnly,
                                 onSyncPlayersOnly = syncViewModel::syncPlayersOnly,
                                 onClearCache = syncViewModel::clearLocalDatabase
                             )

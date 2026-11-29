@@ -117,6 +117,24 @@ interface ChlhlDao {
     }
 
     @Transaction
+    suspend fun replaceStandings(
+        divisions: List<DivisionEntity>,
+        teams: List<TeamEntity>,
+        standings: List<StandingEntity>
+    ) {
+        if (divisions.isNotEmpty()) {
+            insertDivisions(divisions)
+        }
+        if (teams.isNotEmpty()) {
+            insertTeams(teams)
+        }
+        if (standings.isNotEmpty()) {
+            clearStandings()
+            insertStandings(standings)
+        }
+    }
+
+    @Transaction
     suspend fun clearAll() {
         clearDivisions()
         clearTeams()

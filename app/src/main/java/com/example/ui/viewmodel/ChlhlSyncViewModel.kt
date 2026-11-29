@@ -151,6 +151,23 @@ class ChlhlSyncViewModel(
         }
     }
 
+    fun syncStandingsOnly() {
+        viewModelScope.launch {
+            localStatus.value = DataLoadStatus.Loading("Парсинг турнирной таблицы с chlhl.ru…")
+            repository.syncStandingsOnly().fold(
+                onSuccess = { count ->
+                    localStatus.value = DataLoadStatus.Success(
+                        syncedAtMillis = System.currentTimeMillis(),
+                        summary = "Сохранено строк таблицы в Room: $count"
+                    )
+                },
+                onFailure = { error ->
+                    localStatus.value = DataLoadStatus.Error(error.message ?: "Ошибка загрузки таблицы")
+                }
+            )
+        }
+    }
+
     fun syncMatchProtocol(match: HockeyMatch) {
         viewModelScope.launch {
             repository.refreshMatchDetail(match)
