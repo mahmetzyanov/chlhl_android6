@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -90,13 +90,13 @@ fun TeamDetailScreen(
                                 .testTag("team_detail_favorite_btn")
                         ) {
                             Icon(
-                                imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = if (isFavorite) {
                                     stringResource(R.string.action_remove_favorite)
                                 } else {
                                     stringResource(R.string.action_add_favorite)
                                 },
-                                tint = if (isFavorite) extended.awardGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (isFavorite) extended.liveAccent else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

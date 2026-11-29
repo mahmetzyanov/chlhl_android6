@@ -1,10 +1,12 @@
 package com.example.data.repository
 
 import com.example.data.local.ChlhlDao
+import com.example.data.local.FavoriteTeamEntity
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.toDomain
 import com.example.data.local.toEntity
 import com.example.data.model.Division
+import com.example.data.model.FavoriteTeam
 import com.example.data.model.HockeyMatch
 import com.example.data.model.Player
 import com.example.data.model.StandingRow
@@ -35,6 +37,8 @@ class LeagueRepository(
     val standings: Flow<List<StandingRow>> = dao.observeStandings().map { list -> list.map { it.toDomain() } }
     val matches: Flow<List<HockeyMatch>> = dao.observeMatches().map { list -> list.map { it.toDomain() } }
     val players: Flow<List<Player>> = dao.observePlayers().map { list -> list.map { it.toDomain() } }
+    val favoriteTeams: Flow<List<FavoriteTeam>> = dao.observeFavoriteTeams().map { list -> list.map { it.toDomain() } }
+    val favoriteTeamIds: Flow<Set<String>> = dao.observeFavoriteTeamIds().map { it.toSet() }
     val userPreferences: Flow<UserPreferences> = preferencesRepository.preferencesFlow
 
     fun observeMatch(matchId: String): Flow<HockeyMatch?> = dao.observeMatchById(matchId).map { it?.toDomain() }
@@ -163,7 +167,41 @@ class LeagueRepository(
         }
     }
 
-    suspend fun toggleFavoriteTeam(teamId: String) = preferencesRepository.toggleFavoriteTeam(teamId)
+    suspend fun toggleFavoriteTeam(
+        teamId: String,
+        teamName: String = "",
+        teamLogoUrl: String? = null,
+        divisionId: String = "",
+        divisionName: String = ""
+    ) {
+        if (dao.isFavoriteTeam(teamId)) {
+            dao.deleteFavoriteTeam(teamId)
+        } else {
+            val cachedTeam = dao.getTeamById(teamId)
+            val cachedStanding = dao.getStandingByTeamId(teamId)
+            dao.insertFavoriteTeam(
+                FavoriteTeamEntity(
+                    teamId = teamId,
+                    teamName = teamName.ifBlank { cachedTeam?.name ?: cachedStanding?.teamName ?: teamId },
+                    teamLogoUrl = teamLogoUrl ?: cachedTeam?.logoUrl ?: cachedStanding?.teamLogoUrl,
+                    divisionId = divisionId.ifBlank { cachedTeam?.divisionId ?: cachedStanding?.divisionId.orEmpty() },
+                    divisionName = divisionName.ifBlank { cachedTeam?.divisionName ?: cachedStanding?.divisionName.orEmpty() },
+                    addedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun toggleFavoriteTeam(row: StandingRow) {
+        toggleFavoriteTeam(
+            teamId = row.teamId,
+            teamName = row.teamName,
+            teamLogoUrl = row.teamLogoUrl,
+            divisionId = row.divisionId,
+            divisionName = row.divisionName
+        )
+    }
+
     suspend fun toggleFavoritePlayer(playerId: String) = preferencesRepository.toggleFavoritePlayer(playerId)
     suspend fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
     suspend fun setAutoSyncHourly(enabled: Boolean) = preferencesRepository.setAutoSyncHourly(enabled)

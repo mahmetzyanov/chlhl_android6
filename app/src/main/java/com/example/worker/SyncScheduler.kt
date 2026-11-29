@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 class SyncScheduler(private val context: Context) {
 
     fun updateSchedule(autoSyncHourly: Boolean) {
-        val workManager = WorkManager.getInstance(context)
+        val workManager = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
         if (!autoSyncHourly) {
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return

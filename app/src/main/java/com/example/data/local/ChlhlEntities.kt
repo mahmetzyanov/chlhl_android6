@@ -3,6 +3,7 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.data.model.Division
+import com.example.data.model.FavoriteTeam
 import com.example.data.model.HockeyMatch
 import com.example.data.model.MatchEvent
 import com.example.data.model.MatchStatus
@@ -118,6 +119,16 @@ data class PlayerEntity(
     val achievementsJson: String,
     val recentGamesJson: String,
     val sourceUrl: String
+)
+
+@Entity(tableName = "favorites")
+data class FavoriteTeamEntity(
+    @PrimaryKey val teamId: String,
+    val teamName: String,
+    val teamLogoUrl: String?,
+    val divisionId: String,
+    val divisionName: String,
+    val addedAtMillis: Long
 )
 
 fun Division.toEntity() = DivisionEntity(id = id, name = name, seasonName = seasonName)
@@ -293,4 +304,22 @@ fun PlayerEntity.toDomain() = Player(
     achievements = runCatching { roomJson.decodeFromString<List<PlayerAchievement>>(achievementsJson) }.getOrDefault(emptyList()),
     recentGames = runCatching { roomJson.decodeFromString<List<PlayerGameLog>>(recentGamesJson) }.getOrDefault(emptyList()),
     sourceUrl = sourceUrl
+)
+
+fun FavoriteTeam.toEntity() = FavoriteTeamEntity(
+    teamId = teamId,
+    teamName = teamName,
+    teamLogoUrl = teamLogoUrl,
+    divisionId = divisionId,
+    divisionName = divisionName,
+    addedAtMillis = addedAtMillis
+)
+
+fun FavoriteTeamEntity.toDomain() = FavoriteTeam(
+    teamId = teamId,
+    teamName = teamName,
+    teamLogoUrl = teamLogoUrl,
+    divisionId = divisionId,
+    divisionName = divisionName,
+    addedAtMillis = addedAtMillis
 )

@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.SportsHockey
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.SportsHockey
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -63,6 +63,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TeamDetailScreen
 import com.example.ui.theme.ChlhlTheme
 import com.example.ui.viewmodel.ChlhlSyncViewModel
+import com.example.ui.viewmodel.LeagueSubTab
 import com.example.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
@@ -130,8 +131,8 @@ private fun ChlhlAppShell(
         TopLevelDestination(
             route = FavoritesRoute,
             labelRes = R.string.nav_favorites,
-            selectedIcon = Icons.Filled.Star,
-            unselectedIcon = Icons.Outlined.StarOutline,
+            selectedIcon = Icons.Filled.Favorite,
+            unselectedIcon = Icons.Outlined.FavoriteBorder,
             testTag = "nav_favorites"
         )
     )
@@ -260,6 +261,8 @@ private fun ChlhlAppShell(
                                 onSelectSubTab = viewModel::selectLeagueSubTab,
                                 onRefresh = viewModel::refreshNow,
                                 onSyncStandings = syncViewModel::syncStandingsOnly,
+                                onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
+                                onOpenFavorites = { navigateTopLevel(FavoritesRoute) },
                                 onTeamClick = { teamId ->
                                     navController.navigate(TeamDetailRoute(teamId))
                                 },
@@ -296,8 +299,12 @@ private fun ChlhlAppShell(
                                 onMatchClick = { matchId ->
                                     navController.navigate(MatchDetailRoute(matchId))
                                 },
+                                onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
                                 onToggleFavoritePlayer = viewModel::toggleFavoritePlayer,
-                                onBrowseLeague = { navigateTopLevel(LeagueRoute) },
+                                onBrowseLeague = {
+                                    viewModel.selectLeagueSubTab(LeagueSubTab.STANDINGS)
+                                    navigateTopLevel(LeagueRoute)
+                                },
                                 onBrowsePlayers = { navigateTopLevel(PlayersRoute) }
                             )
                         }

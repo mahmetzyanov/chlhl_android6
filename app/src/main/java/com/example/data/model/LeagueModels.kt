@@ -112,6 +112,16 @@ data class Team(
 )
 
 @Serializable
+data class FavoriteTeam(
+    val teamId: String,
+    val teamName: String,
+    val teamLogoUrl: String? = null,
+    val divisionId: String = "",
+    val divisionName: String = "",
+    val addedAtMillis: Long = 0L
+)
+
+@Serializable
 data class StandingRow(
     val id: String,
     val divisionId: String,

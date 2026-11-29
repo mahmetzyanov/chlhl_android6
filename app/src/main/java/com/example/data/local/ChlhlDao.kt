@@ -34,6 +34,21 @@ interface ChlhlDao {
     @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
     fun observeTeamById(teamId: String): Flow<TeamEntity?>
 
+    @Query("SELECT * FROM favorites ORDER BY addedAtMillis DESC")
+    fun observeFavoriteTeams(): Flow<List<FavoriteTeamEntity>>
+
+    @Query("SELECT teamId FROM favorites")
+    fun observeFavoriteTeamIds(): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE teamId = :teamId)")
+    suspend fun isFavoriteTeam(teamId: String): Boolean
+
+    @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
+    suspend fun getTeamById(teamId: String): TeamEntity?
+
+    @Query("SELECT * FROM standings WHERE teamId = :teamId LIMIT 1")
+    suspend fun getStandingByTeamId(teamId: String): StandingEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDivisions(divisions: List<DivisionEntity>)
 
@@ -54,6 +69,12 @@ interface ChlhlDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlayer(player: PlayerEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFavoriteTeam(favorite: FavoriteTeamEntity)
+
+    @Query("DELETE FROM favorites WHERE teamId = :teamId")
+    suspend fun deleteFavoriteTeam(teamId: String)
 
     @Query("DELETE FROM divisions")
     suspend fun clearDivisions()

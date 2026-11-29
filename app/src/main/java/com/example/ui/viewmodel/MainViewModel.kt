@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.Division
+import com.example.data.model.FavoriteTeam
 import com.example.data.model.HockeyMatch
 import com.example.data.model.LeaderboardCategory
 import com.example.data.model.MatchStatus
@@ -59,6 +60,7 @@ data class MainUiState(
     val standings: List<StandingRow> = emptyList(),
     val matches: List<HockeyMatch> = emptyList(),
     val players: List<Player> = emptyList(),
+    val favoriteTeamRecords: List<FavoriteTeam> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val syncState: SyncState = SyncState.Idle,
     val filters: FilterState = FilterState()
@@ -162,22 +164,55 @@ data class MainUiState(
             }.sortedWith(compareByDescending<Player> { it.points }.thenByDescending { it.goals }.thenBy { it.fullName })
         }
 
+    val favoriteTeamIds: Set<String>
+        get() = favoriteTeamRecords.map { it.teamId }.toSet()
+
     val favoriteTeams: List<Team>
-        get() = teams.filter { it.id in preferences.favoriteTeamIds }
+        get() {
+            val teamById = teams.associateBy { it.id }
+            val standingByTeamId = standings.associateBy { it.teamId }
+            return favoriteTeamRecords.map { fav ->
+                val liveTeam = teamById[fav.teamId]
+                val liveStanding = standingByTeamId[fav.teamId]
+                Team(
+                    id = fav.teamId,
+                    name = liveTeam?.name ?: liveStanding?.teamName ?: fav.teamName,
+                    logoUrl = liveTeam?.logoUrl ?: liveStanding?.teamLogoUrl ?: fav.teamLogoUrl,
+                    divisionId = liveTeam?.divisionId ?: liveStanding?.divisionId ?: fav.divisionId,
+                    divisionName = liveTeam?.divisionName ?: liveStanding?.divisionName ?: fav.divisionName,
+                    rank = liveStanding?.rank ?: liveTeam?.rank,
+                    points = liveStanding?.points ?: liveTeam?.points,
+                    recentForm = liveTeam?.recentForm.orEmpty(),
+                    sourceUrl = liveTeam?.sourceUrl.orEmpty()
+                )
+            }
+        }
+
+    val favoriteStandings: List<StandingRow>
+        get() {
+            val favIds = favoriteTeamIds
+            return standings
+                .filter { it.teamId in favIds }
+                .sortedWith(compareBy<StandingRow> { it.divisionName }.thenBy { it.rank })
+        }
+
+    fun standingForTeam(teamId: String): StandingRow? = standings.firstOrNull { it.teamId == teamId }
 
     val favoritePlayers: List<Player>
         get() = players.filter { it.id in preferences.favoritePlayerIds }
 
     val favoriteUpcomingMatches: List<HockeyMatch>
         get() = matches.filter { m ->
+            val favIds = favoriteTeamIds
             (m.status == MatchStatus.UPCOMING || m.status == MatchStatus.LIVE || m.status == MatchStatus.POSTPONED) &&
-                (m.homeTeamId in preferences.favoriteTeamIds || m.awayTeamId in preferences.favoriteTeamIds)
+                (m.homeTeamId in favIds || m.awayTeamId in favIds)
         }.sortedBy { it.startEpochMillis }
 
     val favoritePastMatches: List<HockeyMatch>
         get() = matches.filter { m ->
+            val favIds = favoriteTeamIds
             m.status == MatchStatus.FINISHED &&
-                (m.homeTeamId in preferences.favoriteTeamIds || m.awayTeamId in preferences.favoriteTeamIds)
+                (m.homeTeamId in favIds || m.awayTeamId in favIds)
         }.sortedByDescending { it.startEpochMillis }
 }
 
@@ -213,17 +248,20 @@ class MainViewModel(
 
     val uiState: StateFlow<MainUiState> = combine(
         coreSnapshot,
+        repository.favoriteTeams,
         repository.userPreferences,
         repository.syncState,
         filterState
-    ) { core, prefs, sync, filters ->
+    ) { core, favTeams, prefs, sync, filters ->
+        val syncedPrefs = prefs.copy(favoriteTeamIds = favTeams.map { it.teamId }.toSet())
         MainUiState(
             divisions = core.divisions,
             teams = core.teams,
             standings = core.standings,
             matches = core.matches,
             players = core.players,
-            preferences = prefs,
+            favoriteTeamRecords = favTeams,
+            preferences = syncedPrefs,
             syncState = sync,
             filters = filters
         )
@@ -324,6 +362,10 @@ class MainViewModel(
 
     fun toggleFavoriteTeam(teamId: String) {
         viewModelScope.launch { repository.toggleFavoriteTeam(teamId) }
+    }
+
+    fun toggleFavoriteTeam(row: StandingRow) {
+        viewModelScope.launch { repository.toggleFavoriteTeam(row) }
     }
 
     fun toggleFavoritePlayer(playerId: String) {

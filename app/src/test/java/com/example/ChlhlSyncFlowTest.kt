@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.local.ChlhlDao
 import com.example.data.local.DivisionEntity
+import com.example.data.local.FavoriteTeamEntity
 import com.example.data.local.MatchEntity
 import com.example.data.local.PlayerEntity
 import com.example.data.local.StandingEntity
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,6 +36,7 @@ class ChlhlSyncFlowTest {
         val standings = MutableStateFlow<List<StandingEntity>>(emptyList())
         val matches = MutableStateFlow<List<MatchEntity>>(emptyList())
         val players = MutableStateFlow<List<PlayerEntity>>(emptyList())
+        val favorites = MutableStateFlow<List<FavoriteTeamEntity>>(emptyList())
 
         override fun observeDivisions(): Flow<List<DivisionEntity>> = divisions
         override fun observeTeams(): Flow<List<TeamEntity>> = teams
@@ -43,6 +46,11 @@ class ChlhlSyncFlowTest {
         override fun observeMatchById(matchId: String): Flow<MatchEntity?> = matches.map { l -> l.firstOrNull { it.id == matchId } }
         override fun observePlayerById(playerId: String): Flow<PlayerEntity?> = players.map { l -> l.firstOrNull { it.id == playerId } }
         override fun observeTeamById(teamId: String): Flow<TeamEntity?> = teams.map { l -> l.firstOrNull { it.id == teamId } }
+        override fun observeFavoriteTeams(): Flow<List<FavoriteTeamEntity>> = favorites
+        override fun observeFavoriteTeamIds(): Flow<List<String>> = favorites.map { list -> list.map { it.teamId } }
+        override suspend fun isFavoriteTeam(teamId: String): Boolean = favorites.value.any { it.teamId == teamId }
+        override suspend fun getTeamById(teamId: String): TeamEntity? = teams.value.firstOrNull { it.id == teamId }
+        override suspend fun getStandingByTeamId(teamId: String): StandingEntity? = standings.value.firstOrNull { it.teamId == teamId }
 
         override suspend fun insertDivisions(divisions: List<DivisionEntity>) { this.divisions.value = divisions }
         override suspend fun insertTeams(teams: List<TeamEntity>) { this.teams.value = teams }
@@ -54,6 +62,12 @@ class ChlhlSyncFlowTest {
         }
         override suspend fun upsertPlayer(player: PlayerEntity) {
             players.value = players.value.filterNot { it.id == player.id } + player
+        }
+        override suspend fun insertFavoriteTeam(favorite: FavoriteTeamEntity) {
+            favorites.value = favorites.value.filterNot { it.teamId == favorite.teamId } + favorite
+        }
+        override suspend fun deleteFavoriteTeam(teamId: String) {
+            favorites.value = favorites.value.filterNot { it.teamId == teamId }
         }
 
         override suspend fun clearDivisions() { divisions.value = emptyList() }
@@ -138,5 +152,30 @@ class ChlhlSyncFlowTest {
         assertTrue(dao.observeMatches().first().isEmpty())
         assertTrue(dao.observeStandings().first().isEmpty())
         assertTrue(dao.observePlayers().first().isEmpty())
+    }
+
+    @Test
+    fun favoriteTeams_insertDeleteAndSurviveCacheClear() = runTest {
+        val dao = FakeChlhlDao()
+        val fav = FavoriteTeamEntity(
+            teamId = "t_1",
+            teamName = "Металлург",
+            teamLogoUrl = null,
+            divisionId = "d_1",
+            divisionName = "Премьер",
+            addedAtMillis = 1_760_000_000_000L
+        )
+        dao.insertFavoriteTeam(fav)
+        assertTrue(dao.isFavoriteTeam("t_1"))
+        assertEquals(listOf("t_1"), dao.observeFavoriteTeamIds().first())
+        assertEquals("Металлург", dao.observeFavoriteTeams().first().first().toDomain().teamName)
+
+        // Clearing cached standings/matches must not wipe user favorites
+        dao.clearAll()
+        assertTrue(dao.isFavoriteTeam("t_1"))
+
+        dao.deleteFavoriteTeam("t_1")
+        assertFalse(dao.isFavoriteTeam("t_1"))
+        assertTrue(dao.observeFavoriteTeams().first().isEmpty())
     }
 }

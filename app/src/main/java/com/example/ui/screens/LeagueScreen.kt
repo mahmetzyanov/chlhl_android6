@@ -24,9 +24,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +83,8 @@ fun LeagueScreen(
     onSelectSubTab: (LeagueSubTab) -> Unit,
     onRefresh: () -> Unit,
     onSyncStandings: () -> Unit,
+    onToggleFavoriteTeam: (StandingRow) -> Unit,
+    onOpenFavorites: () -> Unit,
     onTeamClick: (String) -> Unit,
     onPlayerClick: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -140,10 +145,13 @@ fun LeagueScreen(
                 state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS -> {
                     StandingsTableContent(
                         rows = state.filteredStandings,
-                        favoriteTeamIds = state.preferences.favoriteTeamIds,
+                        favoriteTeamIds = state.favoriteTeamIds,
+                        totalFavoriteTeamsCount = state.favoriteTeamIds.size,
                         siteBaseUrl = state.preferences.siteBaseUrl,
                         isRefreshing = state.isRefreshing,
                         onSyncStandings = onSyncStandings,
+                        onToggleFavoriteTeam = onToggleFavoriteTeam,
+                        onOpenFavorites = onOpenFavorites,
                         onTeamClick = onTeamClick
                     )
                 }
@@ -174,9 +182,12 @@ fun LeagueScreen(
 private fun StandingsTableContent(
     rows: List<StandingRow>,
     favoriteTeamIds: Set<String>,
+    totalFavoriteTeamsCount: Int,
     siteBaseUrl: String,
     isRefreshing: Boolean,
     onSyncStandings: () -> Unit,
+    onToggleFavoriteTeam: (StandingRow) -> Unit,
+    onOpenFavorites: () -> Unit,
     onTeamClick: (String) -> Unit
 ) {
     if (rows.isEmpty()) {
@@ -193,6 +204,7 @@ private fun StandingsTableContent(
     val extended = LocalChlhlColors.current
     val horizontalScroll = rememberScrollState()
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var onlyFavorites by rememberSaveable { mutableStateOf(false) }
     var sortColumn by rememberSaveable { mutableStateOf(StandingsSortColumn.RANK) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
 
@@ -205,8 +217,12 @@ private fun StandingsTableContent(
         }
     }
 
+    val divisionFavoritesCount = rows.count { it.teamId in favoriteTeamIds }
+
     val displayedRows = rows
-        .filter { queryMatch(it.teamName, searchQuery) }
+        .filter { row ->
+            queryMatch(row.teamName, searchQuery) && (!onlyFavorites || row.teamId in favoriteTeamIds)
+        }
         .let { list ->
             val comparator = when (sortColumn) {
                 StandingsSortColumn.RANK -> compareBy<StandingRow> { it.rank }
@@ -306,6 +322,55 @@ private fun StandingsTableContent(
             }
         }
 
+        item(key = "standings_favorites_bar") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = onlyFavorites,
+                    onClick = { onlyFavorites = !onlyFavorites },
+                    label = {
+                        Text(
+                            if (divisionFavoritesCount > 0) {
+                                "Любимые ($divisionFavoritesCount)"
+                            } else {
+                                "Только любимые"
+                            }
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (onlyFavorites) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (onlyFavorites) extended.liveAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("standings_favorites_filter_chip")
+                )
+                if (totalFavoriteTeamsCount > 0) {
+                    AssistChip(
+                        onClick = onOpenFavorites,
+                        label = { Text("Мои команды ($totalFavoriteTeamsCount)") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Favorite,
+                                contentDescription = null,
+                                tint = extended.liveAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        modifier = Modifier.testTag("standings_open_favorites_btn")
+                    )
+                }
+            }
+        }
+
         item(key = "table_card") {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -317,9 +382,20 @@ private fun StandingsTableContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(vertical = 10.dp, horizontal = 10.dp),
+                            .padding(vertical = 10.dp, horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier.width(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FavoriteBorder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                         SortableHeaderCell(
                             text = "М",
                             width = 28.dp,
@@ -331,7 +407,7 @@ private fun StandingsTableContent(
                             text = "Команда",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(140.dp)
+                            modifier = Modifier.width(126.dp)
                         )
                         Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
                             SortableHeaderCell(
@@ -378,7 +454,11 @@ private fun StandingsTableContent(
 
                     if (displayedRows.isEmpty()) {
                         Text(
-                            text = "Команды по запросу «$searchQuery» не найдены",
+                            text = if (onlyFavorites) {
+                                "В этом дивизионе нет отмеченных команд. Нажмите на сердечко рядом с командой, чтобы добавить её в избранное."
+                            } else {
+                                "Команды по запросу «$searchQuery» не найдены"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)
@@ -393,10 +473,27 @@ private fun StandingsTableContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onTeamClick(row.teamId) }
-                                    .padding(vertical = 10.dp, horizontal = 10.dp)
+                                    .padding(vertical = 4.dp, horizontal = 6.dp)
                                     .testTag("standing_row_${row.teamId}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                IconButton(
+                                    onClick = { onToggleFavoriteTeam(row) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("standing_favorite_btn_${row.teamId}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = if (isFavorite) {
+                                            "Убрать ${row.teamName} из избранного"
+                                        } else {
+                                            "Добавить ${row.teamName} в избранное"
+                                        },
+                                        tint = if (isFavorite) extended.liveAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .width(3.dp)
@@ -413,7 +510,7 @@ private fun StandingsTableContent(
                                     textAlign = TextAlign.Center
                                 )
                                 Row(
-                                    modifier = Modifier.width(140.dp),
+                                    modifier = Modifier.width(126.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     TeamLogoBadge(
@@ -430,15 +527,6 @@ private fun StandingsTableContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (isFavorite) {
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Icon(
-                                            imageVector = Icons.Filled.Star,
-                                            contentDescription = "Избранная команда",
-                                            tint = extended.awardGold,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
                                 }
                                 Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
                                     TableStatCell(row.gamesPlayed.toString(), 36.dp)
@@ -471,7 +559,7 @@ private fun StandingsTableContent(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Зона плей-офф · Нажмите на заголовок столбца для сортировки или на команду для состава",
+                    text = "Зона плей-офф · Нажмите на сердечко, чтобы отслеживать команду в разделе «Избранное»",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
