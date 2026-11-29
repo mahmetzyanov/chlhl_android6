@@ -1,0 +1,156 @@
+package com.example.data.repository
+
+import com.example.data.local.ChlhlDao
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.toDomain
+import com.example.data.local.toEntity
+import com.example.data.model.Division
+import com.example.data.model.HockeyMatch
+import com.example.data.model.Player
+import com.example.data.model.StandingRow
+import com.example.data.model.SyncState
+import com.example.data.model.Team
+import com.example.data.model.ThemeMode
+import com.example.data.model.UserPreferences
+import com.example.data.remote.ChlhlScraperService
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class LeagueRepository(
+    private val dao: ChlhlDao,
+    private val scraperService: ChlhlScraperService,
+    private val preferencesRepository: UserPreferencesRepository
+) {
+    private val syncMutex = Mutex()
+    private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
+    val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
+
+    val divisions: Flow<List<Division>> = dao.observeDivisions().map { list -> list.map { it.toDomain() } }
+    val teams: Flow<List<Team>> = dao.observeTeams().map { list -> list.map { it.toDomain() } }
+    val standings: Flow<List<StandingRow>> = dao.observeStandings().map { list -> list.map { it.toDomain() } }
+    val matches: Flow<List<HockeyMatch>> = dao.observeMatches().map { list -> list.map { it.toDomain() } }
+    val players: Flow<List<Player>> = dao.observePlayers().map { list -> list.map { it.toDomain() } }
+    val userPreferences: Flow<UserPreferences> = preferencesRepository.preferencesFlow
+
+    fun observeMatch(matchId: String): Flow<HockeyMatch?> = dao.observeMatchById(matchId).map { it?.toDomain() }
+    fun observePlayer(playerId: String): Flow<Player?> = dao.observePlayerById(playerId).map { it?.toDomain() }
+    fun observeTeam(teamId: String): Flow<Team?> = dao.observeTeamById(teamId).map { it?.toDomain() }
+
+    suspend fun refreshIfStale(): Boolean {
+        val prefs = preferencesRepository.currentPreferences()
+        if (!prefs.autoSyncHourly && prefs.lastSyncMillis > 0L) return false
+        if (!CachePolicy.isCacheStale(prefs.lastSyncMillis)) return false
+        return refreshAll(force = true)
+    }
+
+    suspend fun refreshAll(force: Boolean = true): Boolean = syncMutex.withLock {
+        val prefs = preferencesRepository.currentPreferences()
+        if (!force && !CachePolicy.isCacheStale(prefs.lastSyncMillis)) {
+            return@withLock true
+        }
+        _syncState.value = SyncState.Syncing
+        val result = scraperService.fetchFullSnapshot(prefs.siteBaseUrl)
+        return@withLock result.fold(
+            onSuccess = { dataset ->
+                dao.replaceAll(
+                    divisions = dataset.divisions.map { it.toEntity() },
+                    teams = dataset.teams.map { it.toEntity() },
+                    standings = dataset.standings.map { it.toEntity() },
+                    matches = dataset.matches.map { it.toEntity() },
+                    players = dataset.players.map { it.toEntity() }
+                )
+                val now = System.currentTimeMillis()
+                preferencesRepository.setLastSyncMillis(now)
+                _syncState.value = SyncState.Success(now)
+                true
+            },
+            onFailure = { error ->
+                val message = formatUserError(error, prefs.siteBaseUrl)
+                _syncState.value = SyncState.Error(message = message, failedAtMillis = System.currentTimeMillis())
+                false
+            }
+        )
+    }
+
+    suspend fun syncMatchesOnly(): Result<Int> = syncMutex.withLock {
+        val prefs = preferencesRepository.currentPreferences()
+        _syncState.value = SyncState.Syncing
+        return@withLock scraperService.fetchMatches(prefs.siteBaseUrl).fold(
+            onSuccess = { parsedMatches ->
+                dao.replaceMatches(parsedMatches.map { it.toEntity() })
+                val now = System.currentTimeMillis()
+                preferencesRepository.setLastSyncMillis(now)
+                _syncState.value = SyncState.Success(now)
+                Result.success(parsedMatches.size)
+            },
+            onFailure = { error ->
+                val message = formatUserError(error, prefs.siteBaseUrl)
+                _syncState.value = SyncState.Error(message = message, failedAtMillis = System.currentTimeMillis())
+                Result.failure(IllegalStateException(message, error))
+            }
+        )
+    }
+
+    suspend fun syncPlayersOnly(): Result<Int> = syncMutex.withLock {
+        val prefs = preferencesRepository.currentPreferences()
+        _syncState.value = SyncState.Syncing
+        return@withLock scraperService.fetchPlayers(prefs.siteBaseUrl).fold(
+            onSuccess = { parsedPlayers ->
+                dao.replacePlayers(parsedPlayers.map { it.toEntity() })
+                val now = System.currentTimeMillis()
+                preferencesRepository.setLastSyncMillis(now)
+                _syncState.value = SyncState.Success(now)
+                Result.success(parsedPlayers.size)
+            },
+            onFailure = { error ->
+                val message = formatUserError(error, prefs.siteBaseUrl)
+                _syncState.value = SyncState.Error(message = message, failedAtMillis = System.currentTimeMillis())
+                Result.failure(IllegalStateException(message, error))
+            }
+        )
+    }
+
+    suspend fun refreshMatchDetail(match: HockeyMatch) {
+        if (match.sourceUrl.isBlank()) return
+        scraperService.fetchMatchDetail(match).onSuccess { updated ->
+            dao.upsertMatch(updated.toEntity())
+        }
+    }
+
+    suspend fun refreshPlayerDetail(player: Player) {
+        if (player.sourceUrl.isBlank()) return
+        scraperService.fetchPlayerDetail(player).onSuccess { updated ->
+            dao.upsertPlayer(updated.toEntity())
+        }
+    }
+
+    suspend fun toggleFavoriteTeam(teamId: String) = preferencesRepository.toggleFavoriteTeam(teamId)
+    suspend fun toggleFavoritePlayer(playerId: String) = preferencesRepository.toggleFavoritePlayer(playerId)
+    suspend fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
+    suspend fun setAutoSyncHourly(enabled: Boolean) = preferencesRepository.setAutoSyncHourly(enabled)
+    suspend fun setSiteBaseUrl(url: String) = preferencesRepository.setSiteBaseUrl(url)
+
+    suspend fun clearCache() {
+        dao.clearAll()
+        preferencesRepository.setLastSyncMillis(0L)
+        _syncState.value = SyncState.Idle
+    }
+
+    private fun formatUserError(error: Throwable, baseUrl: String): String {
+        val raw = error.message.orEmpty()
+        return when {
+            raw.contains("Unable to resolve host", ignoreCase = true) ||
+                raw.contains("UnknownHostException", ignoreCase = true) ->
+                "Нет подключения к $baseUrl (домен недоступен или нет сети)"
+            raw.contains("timeout", ignoreCase = true) ->
+                "Превышено время ожидания ответа от $baseUrl"
+            raw.isNotBlank() -> raw
+            else -> "Не удалось обновить данные с $baseUrl"
+        }
+    }
+}

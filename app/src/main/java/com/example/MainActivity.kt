@@ -1,0 +1,371 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.SportsHockey
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.SportsHockey
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.ui.components.ChlhlTopAppBar
+import com.example.ui.navigation.FavoritesRoute
+import com.example.ui.navigation.LeagueRoute
+import com.example.ui.navigation.MatchDetailRoute
+import com.example.ui.navigation.MatchesRoute
+import com.example.ui.navigation.PlayerDetailRoute
+import com.example.ui.navigation.PlayersRoute
+import com.example.ui.navigation.SettingsRoute
+import com.example.ui.navigation.TeamDetailRoute
+import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.LeagueScreen
+import com.example.ui.screens.MatchDetailScreen
+import com.example.ui.screens.MatchesScreen
+import com.example.ui.screens.PlayerDetailScreen
+import com.example.ui.screens.PlayersScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TeamDetailScreen
+import com.example.ui.theme.ChlhlTheme
+import com.example.ui.viewmodel.ChlhlSyncViewModel
+import com.example.ui.viewmodel.MainViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val app = application as ChlhlApplication
+        val mainFactory = MainViewModel.Factory(app.container.leagueRepository)
+        val syncFactory = ChlhlSyncViewModel.Factory(app.container.leagueRepository)
+
+        setContent {
+            val viewModel: MainViewModel = viewModel(factory = mainFactory)
+            val syncViewModel: ChlhlSyncViewModel = viewModel(factory = syncFactory)
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            ChlhlTheme(themeMode = uiState.preferences.themeMode) {
+                ChlhlAppShell(viewModel = viewModel, syncViewModel = syncViewModel)
+            }
+        }
+    }
+}
+
+private data class TopLevelDestination(
+    val route: Any,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+@Composable
+private fun ChlhlAppShell(
+    viewModel: MainViewModel,
+    syncViewModel: ChlhlSyncViewModel
+) {
+    val navController = rememberNavController()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val syncUiState by syncViewModel.uiState.collectAsStateWithLifecycle()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+
+    val topDestinations = listOf(
+        TopLevelDestination(
+            route = MatchesRoute,
+            labelRes = R.string.nav_matches,
+            selectedIcon = Icons.Filled.SportsHockey,
+            unselectedIcon = Icons.Outlined.SportsHockey,
+            testTag = "nav_matches"
+        ),
+        TopLevelDestination(
+            route = LeagueRoute,
+            labelRes = R.string.nav_league,
+            selectedIcon = Icons.Filled.EmojiEvents,
+            unselectedIcon = Icons.Outlined.EmojiEvents,
+            testTag = "nav_league"
+        ),
+        TopLevelDestination(
+            route = PlayersRoute,
+            labelRes = R.string.nav_players,
+            selectedIcon = Icons.Filled.Groups,
+            unselectedIcon = Icons.Outlined.Groups,
+            testTag = "nav_players"
+        ),
+        TopLevelDestination(
+            route = FavoritesRoute,
+            labelRes = R.string.nav_favorites,
+            selectedIcon = Icons.Filled.Star,
+            unselectedIcon = Icons.Outlined.StarOutline,
+            testTag = "nav_favorites"
+        )
+    )
+
+    val isTopLevel = currentDestination?.let { dest ->
+        dest.hasRoute<MatchesRoute>() ||
+            dest.hasRoute<LeagueRoute>() ||
+            dest.hasRoute<PlayersRoute>() ||
+            dest.hasRoute<FavoritesRoute>()
+    } ?: true
+
+    val topBarTitle = when {
+        currentDestination?.hasRoute<LeagueRoute>() == true -> "Лига · ЧЛХЛ"
+        currentDestination?.hasRoute<PlayersRoute>() == true -> "Игроки · ЧЛХЛ"
+        currentDestination?.hasRoute<FavoritesRoute>() == true -> "Избранное"
+        else -> "Матчи · ЧЛХЛ"
+    }
+
+    fun navigateTopLevel(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useNavigationRail && isTopLevel) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    topDestinations.forEach { item ->
+                        val selected = currentDestination?.hasRoute(item.route::class) == true
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { navigateTopLevel(item.route) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = stringResource(item.labelRes)
+                                )
+                            },
+                            label = { Text(stringResource(item.labelRes)) },
+                            modifier = Modifier.testTag(item.testTag)
+                        )
+                    }
+                }
+            }
+
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                contentWindowInsets = WindowInsets.safeDrawing,
+                topBar = {
+                    if (isTopLevel) {
+                        ChlhlTopAppBar(
+                            title = topBarTitle,
+                            lastSyncMillis = uiState.preferences.lastSyncMillis,
+                            isRefreshing = uiState.isRefreshing,
+                            onRefreshClick = viewModel::refreshNow,
+                            onSettingsClick = { navController.navigate(SettingsRoute) }
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (!useNavigationRail && isTopLevel) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ) {
+                            topDestinations.forEach { item ->
+                                val selected = currentDestination?.hasRoute(item.route::class) == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(item.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = stringResource(item.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(item.labelRes)) },
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(if (isTopLevel) innerPadding else androidx.compose.foundation.layout.PaddingValues(0.dp))
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = MatchesRoute
+                    ) {
+                        composable<MatchesRoute> {
+                            MatchesScreen(
+                                state = uiState,
+                                onSelectTab = viewModel::selectMatchTab,
+                                onSelectDivision = viewModel::selectMatchDivision,
+                                onSelectArena = viewModel::selectArena,
+                                onClearFilters = viewModel::clearMatchFilters,
+                                onRefresh = viewModel::refreshNow,
+                                onMatchClick = { matchId ->
+                                    navController.navigate(MatchDetailRoute(matchId))
+                                }
+                            )
+                        }
+
+                        composable<LeagueRoute> {
+                            LeagueScreen(
+                                state = uiState,
+                                onSelectDivision = viewModel::selectLeagueDivision,
+                                onSelectSubTab = viewModel::selectLeagueSubTab,
+                                onRefresh = viewModel::refreshNow,
+                                onTeamClick = { teamId ->
+                                    navController.navigate(TeamDetailRoute(teamId))
+                                },
+                                onPlayerClick = { playerId ->
+                                    navController.navigate(PlayerDetailRoute(playerId))
+                                }
+                            )
+                        }
+
+                        composable<PlayersRoute> {
+                            PlayersScreen(
+                                state = uiState,
+                                onSearchChange = viewModel::updatePlayerSearch,
+                                onSelectPosition = viewModel::selectPlayerPosition,
+                                onSelectTeam = viewModel::selectPlayerTeam,
+                                onToggleFavoritePlayer = viewModel::toggleFavoritePlayer,
+                                onRefresh = viewModel::refreshNow,
+                                onPlayerClick = { playerId ->
+                                    navController.navigate(PlayerDetailRoute(playerId))
+                                }
+                            )
+                        }
+
+                        composable<FavoritesRoute> {
+                            FavoritesScreen(
+                                state = uiState,
+                                onRefresh = viewModel::refreshNow,
+                                onTeamClick = { teamId ->
+                                    navController.navigate(TeamDetailRoute(teamId))
+                                },
+                                onPlayerClick = { playerId ->
+                                    navController.navigate(PlayerDetailRoute(playerId))
+                                },
+                                onMatchClick = { matchId ->
+                                    navController.navigate(MatchDetailRoute(matchId))
+                                },
+                                onToggleFavoritePlayer = viewModel::toggleFavoritePlayer,
+                                onBrowseLeague = { navigateTopLevel(LeagueRoute) },
+                                onBrowsePlayers = { navigateTopLevel(PlayersRoute) }
+                            )
+                        }
+
+                        composable<MatchDetailRoute> { entry ->
+                            val route = entry.toRoute<MatchDetailRoute>()
+                            val match = uiState.matches.firstOrNull { it.id == route.matchId }
+                            MatchDetailScreen(
+                                match = match,
+                                onBackClick = { navController.popBackStack() },
+                                onRefreshDetail = viewModel::refreshMatchDetail,
+                                onTeamClick = { teamId ->
+                                    navController.navigate(TeamDetailRoute(teamId))
+                                },
+                                onPlayerClick = { playerId ->
+                                    navController.navigate(PlayerDetailRoute(playerId))
+                                }
+                            )
+                        }
+
+                        composable<TeamDetailRoute> { entry ->
+                            val route = entry.toRoute<TeamDetailRoute>()
+                            val team = uiState.teams.firstOrNull { it.id == route.teamId }
+                            val roster = uiState.players.filter { it.currentTeamId == route.teamId }
+                            val teamMatches = uiState.matches.filter {
+                                it.homeTeamId == route.teamId || it.awayTeamId == route.teamId
+                            }
+                            TeamDetailScreen(
+                                team = team,
+                                roster = roster,
+                                matches = teamMatches,
+                                isFavorite = route.teamId in uiState.preferences.favoriteTeamIds,
+                                onBackClick = { navController.popBackStack() },
+                                onToggleFavorite = { viewModel.toggleFavoriteTeam(route.teamId) },
+                                onPlayerClick = { playerId ->
+                                    navController.navigate(PlayerDetailRoute(playerId))
+                                },
+                                onMatchClick = { matchId ->
+                                    navController.navigate(MatchDetailRoute(matchId))
+                                }
+                            )
+                        }
+
+                        composable<PlayerDetailRoute> { entry ->
+                            val route = entry.toRoute<PlayerDetailRoute>()
+                            val player = uiState.players.firstOrNull { it.id == route.playerId }
+                            PlayerDetailScreen(
+                                player = player,
+                                isFavorite = route.playerId in uiState.preferences.favoritePlayerIds,
+                                onBackClick = { navController.popBackStack() },
+                                onToggleFavorite = { viewModel.toggleFavoritePlayer(route.playerId) },
+                                onRefreshDetail = viewModel::refreshPlayerDetail,
+                                onTeamClick = { teamId ->
+                                    navController.navigate(TeamDetailRoute(teamId))
+                                }
+                            )
+                        }
+
+                        composable<SettingsRoute> {
+                            SettingsScreen(
+                                themeMode = uiState.preferences.themeMode,
+                                syncState = syncUiState,
+                                onBackClick = { navController.popBackStack() },
+                                onThemeModeChange = viewModel::setThemeMode,
+                                onAutoSyncChange = syncViewModel::setAutoSyncHourly,
+                                onSiteUrlSave = syncViewModel::setSiteBaseUrl,
+                                onSyncAll = syncViewModel::syncAll,
+                                onSyncMatchesOnly = syncViewModel::syncMatchesOnly,
+                                onSyncPlayersOnly = syncViewModel::syncPlayersOnly,
+                                onClearCache = syncViewModel::clearLocalDatabase
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

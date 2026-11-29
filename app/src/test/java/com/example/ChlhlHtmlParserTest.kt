@@ -1,0 +1,216 @@
+package com.example
+
+import com.example.data.model.MatchEventType
+import com.example.data.model.MatchStatus
+import com.example.data.model.PlayerPosition
+import com.example.data.model.StickHand
+import com.example.data.remote.ChlhlHtmlParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChlhlHtmlParserTest {
+
+    private val parser = ChlhlHtmlParser()
+    private val baseUrl = "https://www.chlhl.ru"
+
+    @Test
+    fun parseMatches_extractsUpcomingAndFinishedMatchesWithArenaDateAndTime() {
+        val html = """
+            <html><body>
+              <div class="match-card" data-match-id="m1">
+                <span class="match-division">Дивизион Премьер</span>
+                <span class="match-date">15.12.2026</span>
+                <span class="match-time">19:30</span>
+                <span class="match-arena">ЛД «Трактор»</span>
+                <span class="arena-address">ул. 250-летия Челябинска, 38</span>
+                <div class="home-team">Металлург</div>
+                <div class="away-team">Уральские Медведи</div>
+                <span class="match-status">Запланирован</span>
+              </div>
+              <div class="match-card" data-match-id="m2">
+                <span class="match-division">Дивизион Премьер</span>
+                <span class="match-date">10.11.2026</span>
+                <span class="match-time">20:15</span>
+                <span class="match-arena">ЛА «Юность»</span>
+                <div class="home-team">Сталь</div>
+                <div class="away-team">Торпедо ЧЛ</div>
+                <div class="match-score">4 : 2</div>
+                <span class="match-status">Завершён</span>
+                <div class="period-score" data-period="1П">1:0</div>
+                <div class="period-score" data-period="2П">2:1</div>
+                <div class="period-score" data-period="3П">1:1</div>
+                <div class="protocol-event goal-row">
+                  <span class="period">1П</span>
+                  <span class="time">12:40</span>
+                  <span class="team">Сталь</span>
+                  <a class="player" href="/player/1">Алексей Морозов</a>
+                  <span class="assist">Дмитрий Орлов</span>
+                  <span class="strength">БОЛ</span>
+                </div>
+                <div class="protocol-event penalty-row">
+                  <span class="period">2П</span>
+                  <span class="time">08:15</span>
+                  <span class="team">Торпедо ЧЛ</span>
+                  <span class="player">Игорь Соколов</span>
+                  <span class="reason">Подножка 2 мин</span>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val matches = parser.parseMatches(html, baseUrl)
+        assertEquals(2, matches.size)
+
+        val upcoming = matches[0]
+        assertEquals("m1", upcoming.id)
+        assertEquals("Дивизион Премьер", upcoming.divisionName)
+        assertEquals("15.12.2026", upcoming.dateLabel)
+        assertEquals("19:30", upcoming.timeLabel)
+        assertEquals("ЛД «Трактор»", upcoming.arenaName)
+        assertEquals(MatchStatus.UPCOMING, upcoming.status)
+
+        val finished = matches[1]
+        assertEquals(MatchStatus.FINISHED, finished.status)
+        assertEquals(4, finished.homeScore)
+        assertEquals(2, finished.awayScore)
+        assertEquals(3, finished.periodScores.size)
+        assertEquals(2, finished.events.size)
+        assertEquals(MatchEventType.GOAL, finished.events[0].type)
+        assertEquals("Алексей Морозов", finished.events[0].primaryPlayerName)
+        assertEquals(listOf("Дмитрий Орлов"), finished.events[0].assistPlayerNames)
+        assertEquals(MatchEventType.PENALTY, finished.events[1].type)
+        assertEquals(2, finished.events[1].penaltyMinutes)
+    }
+
+    @Test
+    fun parseStandings_extractsDivisionsAndTabularMetrics() {
+        val html = """
+            <html><body>
+              <h2>Дивизион Любитель</h2>
+              <table class="standings">
+                <thead>
+                  <tr><th>М</th><th>Команда</th><th>И</th><th>В</th><th>ВО</th><th>П</th><th>ПО</th><th>Ш</th><th>О</th></tr>
+                </thead>
+                <tbody>
+                  <tr class="playoff"><td>1</td><td>Искра Челябинск</td><td>12</td><td>9</td><td>1</td><td>2</td><td>0</td><td>48-21</td><td>20</td></tr>
+                  <tr><td>2</td><td>Южный Урал</td><td>12</td><td>8</td><td>0</td><td>3</td><td>1</td><td>39-25</td><td>17</td></tr>
+                </tbody>
+              </table>
+            </body></html>
+        """.trimIndent()
+
+        val (divisions, rows) = parser.parseStandings(html, baseUrl)
+        assertEquals(1, divisions.size)
+        assertEquals("Дивизион Любитель", divisions[0].name)
+        assertEquals(2, rows.size)
+        assertEquals("Искра Челябинск", rows[0].teamName)
+        assertEquals(48, rows[0].goalsFor)
+        assertEquals(21, rows[0].goalsAgainst)
+        assertEquals(27, rows[0].goalDiff)
+        assertEquals(20, rows[0].points)
+        assertTrue(rows[0].isPlayoffZone)
+    }
+
+    @Test
+    fun parsePlayerProfile_extractsFullBiometricsStatsCareerAndAchievements() {
+        val html = """
+            <html><body>
+              <div class="player-profile">
+                <h1>Сергей Кузнецов</h1>
+                <span class="jersey-number">#19</span>
+                <span class="player-team">Металлург</span>
+                <dl>
+                  <dt>Амплуа:</dt><dd>Нападающий</dd>
+                  <dt>Рост:</dt><dd>184 см</dd>
+                  <dt>Вес:</dt><dd>86 кг</dd>
+                  <dt>Хват клюшки:</dt><dd>Левый</dd>
+                  <dt>Дата рождения:</dt><dd>14.05.1991</dd>
+                  <dt>Игры:</dt><dd>18</dd>
+                  <dt>Голы:</dt><dd>14</dd>
+                  <dt>Передачи:</dt><dd>11</dd>
+                  <dt>Очки:</dt><dd>25</dd>
+                  <dt>Штраф:</dt><dd>12</dd>
+                  <dt>+/-:</dt><dd>+9</dd>
+                </dl>
+                <table class="career-history">
+                  <thead><tr><th>Сезон</th><th>Команда</th><th>Дивизион</th><th>И</th><th>Г</th><th>П</th><th>О</th><th>ШТР</th></tr></thead>
+                  <tbody>
+                    <tr><td>2025/26</td><td>Металлург</td><td>Премьер</td><td>18</td><td>14</td><td>11</td><td>25</td><td>12</td></tr>
+                    <tr><td>2024/25</td><td>Сталь</td><td>Любитель</td><td>22</td><td>10</td><td>15</td><td>25</td><td>8</td></tr>
+                  </tbody>
+                </table>
+                <ul class="achievements">
+                  <li class="achievement"><strong>Лучший бомбардир дивизиона</strong> <span class="season">2024/25</span></li>
+                </ul>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val player = parser.parsePlayerProfile(html, "$baseUrl/player/19")
+        assertNotNull(player)
+        player!!
+        assertEquals("Сергей Кузнецов", player.fullName)
+        assertEquals(19, player.jerseyNumber)
+        assertEquals("Металлург", player.currentTeamName)
+        assertEquals(PlayerPosition.FORWARD, player.position)
+        assertEquals(StickHand.LEFT, player.stickHand)
+        assertEquals(184, player.heightCm)
+        assertEquals(86, player.weightKg)
+        assertEquals("14.05.1991", player.birthDate)
+        assertEquals(18, player.gamesPlayed)
+        assertEquals(14, player.goals)
+        assertEquals(11, player.assists)
+        assertEquals(25, player.points)
+        assertEquals(12, player.penaltyMinutes)
+        assertEquals(9, player.plusMinus)
+        assertEquals(2, player.careerHistory.size)
+        assertEquals("Сталь", player.careerHistory[1].teamName)
+        assertEquals(1, player.achievements.size)
+        assertEquals("Лучший бомбардир дивизиона", player.achievements[0].title)
+    }
+
+    @Test
+    fun discoverNavigationLinks_findsCalendarStandingsAndPlayersLinks() {
+        val html = """
+            <html><body>
+              <nav>
+                <a href="/calendar">Календарь матчей</a>
+                <a href="/tables">Турнирная таблица</a>
+                <a href="/stats">Статистика игроков</a>
+              </nav>
+            </body></html>
+        """.trimIndent()
+
+        val links = parser.discoverNavigationLinks(html, baseUrl)
+        assertTrue(links.calendarUrls.contains("https://www.chlhl.ru/calendar"))
+        assertTrue(links.standingsUrls.contains("https://www.chlhl.ru/tables"))
+        assertTrue(links.playersUrls.contains("https://www.chlhl.ru/stats"))
+    }
+
+    @Test
+    fun parseMatches_handlesRussianMonthNamesAndTeamLinks() {
+        val html = """
+            <html><body>
+              <div class="match-card" data-match-id="m_rus">
+                <span class="match-division">Дивизион Старт</span>
+                <span class="match-date">29 ноября 2026</span>
+                <span class="match-time">18:45</span>
+                <span class="match-arena">ЛД «Молния»</span>
+                <div class="home-team"><a href="/team/traktor">Трактор-Л</a></div>
+                <div class="away-team"><a href="/team/iskra">Искра</a></div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val matches = parser.parseMatches(html, baseUrl)
+        assertEquals(1, matches.size)
+        assertEquals("29.11.2026", matches[0].dateLabel)
+        assertEquals("18:45", matches[0].timeLabel)
+
+        val teams = parser.discoverTeamPageUrls(html, baseUrl)
+        assertEquals(2, teams.size)
+        assertEquals("https://www.chlhl.ru/team/traktor", teams[0].first)
+    }
+}

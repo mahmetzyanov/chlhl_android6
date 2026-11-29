@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">ЧЛХЛ</string>
+    <string name="nav_matches">Матчи</string>
+    <string name="nav_league">Лига</string>
+    <string name="nav_players">Игроки</string>
+    <string name="nav_favorites">Избранное</string>
+    <string name="action_refresh">Обновить</string>
+    <string name="action_settings">Настройки</string>
+    <string name="action_back">Назад</string>
+    <string name="action_retry">Повторить</string>
+    <string name="action_open_map">Открыть на карте</string>
+    <string name="action_add_favorite">В избранное</string>
+    <string name="action_remove_favorite">Убрать из избранного</string>
+    <string name="tab_upcoming">Предстоящие</string>
+    <string name="tab_live">Идут сейчас</string>
+    <string name="tab_past">Прошедшие</string>
+    <string name="tab_standings">Таблица</string>
+    <string name="tab_scorers">Бомбардиры</string>
+    <string name="tab_snipers">Снайперы</string>
+    <string name="tab_assists">Ассистенты</string>
+    <string name="tab_roster">Состав</string>
+    <string name="tab_schedule">Календарь</string>
+    <string name="tab_results">Результаты</string>
+    <string name="source_site">www.chlhl.ru</string>
+    <string name="sync_never">Ещё не обновлялось</string>
+</resources>

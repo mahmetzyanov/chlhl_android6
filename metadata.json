@@ -1,0 +1,6 @@
+{
+  "name": "ЧЛХЛ",
+  "description": "Отслеживание матчей, турнирных таблиц, составов команд и подробной статистики игроков Челябинской любительской хоккейной лиги (www.chlhl.ru).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

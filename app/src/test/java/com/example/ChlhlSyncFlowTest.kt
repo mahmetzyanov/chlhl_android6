@@ -1,0 +1,130 @@
+package com.example
+
+import com.example.data.local.ChlhlDao
+import com.example.data.local.DivisionEntity
+import com.example.data.local.MatchEntity
+import com.example.data.local.PlayerEntity
+import com.example.data.local.StandingEntity
+import com.example.data.local.TeamEntity
+import com.example.data.local.toDomain
+import com.example.data.local.toEntity
+import com.example.data.model.Division
+import com.example.data.model.HockeyMatch
+import com.example.data.model.LeagueDataset
+import com.example.data.model.MatchStatus
+import com.example.data.model.Player
+import com.example.data.model.PlayerPosition
+import com.example.data.model.StandingRow
+import com.example.data.model.Team
+import com.example.data.remote.ChlhlScraperService
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChlhlSyncFlowTest {
+
+    private class FakeChlhlDao : ChlhlDao {
+        val divisions = MutableStateFlow<List<DivisionEntity>>(emptyList())
+        val teams = MutableStateFlow<List<TeamEntity>>(emptyList())
+        val standings = MutableStateFlow<List<StandingEntity>>(emptyList())
+        val matches = MutableStateFlow<List<MatchEntity>>(emptyList())
+        val players = MutableStateFlow<List<PlayerEntity>>(emptyList())
+
+        override fun observeDivisions(): Flow<List<DivisionEntity>> = divisions
+        override fun observeTeams(): Flow<List<TeamEntity>> = teams
+        override fun observeStandings(): Flow<List<StandingEntity>> = standings
+        override fun observeMatches(): Flow<List<MatchEntity>> = matches
+        override fun observePlayers(): Flow<List<PlayerEntity>> = players
+        override fun observeMatchById(matchId: String): Flow<MatchEntity?> = matches.map { l -> l.firstOrNull { it.id == matchId } }
+        override fun observePlayerById(playerId: String): Flow<PlayerEntity?> = players.map { l -> l.firstOrNull { it.id == playerId } }
+        override fun observeTeamById(teamId: String): Flow<TeamEntity?> = teams.map { l -> l.firstOrNull { it.id == teamId } }
+
+        override suspend fun insertDivisions(divisions: List<DivisionEntity>) { this.divisions.value = divisions }
+        override suspend fun insertTeams(teams: List<TeamEntity>) { this.teams.value = teams }
+        override suspend fun insertStandings(standings: List<StandingEntity>) { this.standings.value = standings }
+        override suspend fun insertMatches(matches: List<MatchEntity>) { this.matches.value = matches }
+        override suspend fun insertPlayers(players: List<PlayerEntity>) { this.players.value = players }
+        override suspend fun upsertMatch(match: MatchEntity) {
+            matches.value = matches.value.filterNot { it.id == match.id } + match
+        }
+        override suspend fun upsertPlayer(player: PlayerEntity) {
+            players.value = players.value.filterNot { it.id == player.id } + player
+        }
+
+        override suspend fun clearDivisions() { divisions.value = emptyList() }
+        override suspend fun clearTeams() { teams.value = emptyList() }
+        override suspend fun clearStandings() { standings.value = emptyList() }
+        override suspend fun clearMatches() { matches.value = emptyList() }
+        override suspend fun clearPlayers() { players.value = emptyList() }
+    }
+
+    private class FakeScraperService(
+        private val dataset: LeagueDataset
+    ) : ChlhlScraperService {
+        override suspend fun fetchFullSnapshot(baseUrl: String): Result<LeagueDataset> = Result.success(dataset)
+        override suspend fun fetchMatches(baseUrl: String): Result<List<HockeyMatch>> = Result.success(dataset.matches)
+        override suspend fun fetchPlayers(baseUrl: String): Result<List<Player>> = Result.success(dataset.players)
+        override suspend fun fetchMatchDetail(match: HockeyMatch): Result<HockeyMatch> = Result.success(match)
+        override suspend fun fetchPlayerDetail(player: Player): Result<Player> = Result.success(player)
+    }
+
+    @Test
+    fun scraperServiceAndDao_persistMatchesAndPlayersCorrectly() = runTest {
+        val sampleMatch = HockeyMatch(
+            id = "m_1",
+            divisionId = "d_1",
+            divisionName = "Премьер",
+            homeTeamId = "t_1",
+            homeTeamName = "Металлург",
+            awayTeamId = "t_2",
+            awayTeamName = "Сталь",
+            startEpochMillis = 1_760_000_000_000L,
+            dateLabel = "29.11.2026",
+            timeLabel = "19:30",
+            arenaName = "ЛД «Трактор»",
+            status = MatchStatus.UPCOMING
+        )
+        val samplePlayer = Player(
+            id = "p_1",
+            fullName = "Дмитрий Волков",
+            jerseyNumber = 9,
+            position = PlayerPosition.FORWARD,
+            currentTeamId = "t_1",
+            currentTeamName = "Металлург",
+            gamesPlayed = 12,
+            goals = 8,
+            assists = 6,
+            points = 14,
+            penaltyMinutes = 4
+        )
+        val dataset = LeagueDataset(
+            divisions = listOf(Division("d_1", "Премьер")),
+            teams = listOf(Team("t_1", "Металлург", null, "d_1", "Премьер")),
+            standings = listOf(StandingRow("s_1", "d_1", "Премьер", 1, "t_1", "Металлург", null, 12, 10, 0, 2, 0, 45, 20, 20, true)),
+            matches = listOf(sampleMatch),
+            players = listOf(samplePlayer)
+        )
+
+        val dao = FakeChlhlDao()
+        val scraper = FakeScraperService(dataset)
+
+        val matches = scraper.fetchMatches().getOrThrow()
+        dao.replaceMatches(matches.map { it.toEntity() })
+        assertEquals(1, dao.observeMatches().first().size)
+        assertEquals("ЛД «Трактор»", dao.observeMatches().first().first().toDomain().arenaName)
+
+        val players = scraper.fetchPlayers().getOrThrow()
+        dao.replacePlayers(players.map { it.toEntity() })
+        assertEquals(1, dao.observePlayers().first().size)
+        assertEquals(14, dao.observePlayers().first().first().toDomain().points)
+
+        dao.clearAll()
+        assertTrue(dao.observeMatches().first().isEmpty())
+        assertTrue(dao.observePlayers().first().isEmpty())
+    }
+}
