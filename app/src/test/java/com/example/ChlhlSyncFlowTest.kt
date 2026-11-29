@@ -178,4 +178,34 @@ class ChlhlSyncFlowTest {
         assertFalse(dao.isFavoriteTeam("t_1"))
         assertTrue(dao.observeFavoriteTeams().first().isEmpty())
     }
+
+    @Test
+    fun standingsSearch_filtersTeamsByNameInRealTime() {
+        val rows = listOf(
+            StandingRow("s_1", "d_1", "Премьер", 1, "t_1", "Металлург", null, 10, 8, 0, 2, 0, 40, 20, 16, true),
+            StandingRow("s_2", "d_1", "Премьер", 2, "t_2", "Звёздный Лёд", null, 10, 7, 0, 3, 0, 35, 22, 14, true),
+            StandingRow("s_3", "d_1", "Премьер", 3, "t_3", "Сталь-74", null, 10, 5, 0, 5, 0, 28, 30, 10, false)
+        )
+        val baseState = com.example.ui.viewmodel.MainUiState(
+            divisions = listOf(Division("d_1", "Премьер")),
+            standings = rows
+        )
+
+        assertEquals(3, baseState.searchedStandings.size)
+
+        val partial = baseState.copy(
+            filters = baseState.filters.copy(standingsSearchQuery = "мет")
+        )
+        assertEquals(listOf("Металлург"), partial.searchedStandings.map { it.teamName })
+
+        val yoNormalized = baseState.copy(
+            filters = baseState.filters.copy(standingsSearchQuery = "звездный")
+        )
+        assertEquals(listOf("Звёздный Лёд"), yoNormalized.searchedStandings.map { it.teamName })
+
+        val noMatch = baseState.copy(
+            filters = baseState.filters.copy(standingsSearchQuery = "несуществующая")
+        )
+        assertTrue(noMatch.searchedStandings.isEmpty())
+    }
 }

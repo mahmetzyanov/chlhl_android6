@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
@@ -43,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,8 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,6 +86,7 @@ fun LeagueScreen(
     state: MainUiState,
     onSelectDivision: (String?) -> Unit,
     onSelectSubTab: (LeagueSubTab) -> Unit,
+    onStandingsSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onSyncStandings: () -> Unit,
     onToggleFavoriteTeam: (StandingRow) -> Unit,
@@ -144,7 +150,10 @@ fun LeagueScreen(
 
                 state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS -> {
                     StandingsTableContent(
-                        rows = state.filteredStandings,
+                        allDivisionRows = state.filteredStandings,
+                        searchedRows = state.searchedStandings,
+                        searchQuery = state.filters.standingsSearchQuery,
+                        onSearchQueryChange = onStandingsSearchChange,
                         favoriteTeamIds = state.favoriteTeamIds,
                         totalFavoriteTeamsCount = state.favoriteTeamIds.size,
                         siteBaseUrl = state.preferences.siteBaseUrl,
@@ -180,7 +189,10 @@ fun LeagueScreen(
 
 @Composable
 private fun StandingsTableContent(
-    rows: List<StandingRow>,
+    allDivisionRows: List<StandingRow>,
+    searchedRows: List<StandingRow>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     favoriteTeamIds: Set<String>,
     totalFavoriteTeamsCount: Int,
     siteBaseUrl: String,
@@ -190,20 +202,9 @@ private fun StandingsTableContent(
     onOpenFavorites: () -> Unit,
     onTeamClick: (String) -> Unit
 ) {
-    if (rows.isEmpty()) {
-        EmptyDataCard(
-            title = "Турнирная таблица ЧЛХЛ",
-            description = "Таблица с командами, играми, победами, поражениями и очками загружается с $siteBaseUrl через Jsoup и сохраняется в локальную базу Room.",
-            siteBaseUrl = siteBaseUrl,
-            isRefreshing = isRefreshing,
-            onRefreshClick = onSyncStandings
-        )
-        return
-    }
-
     val extended = LocalChlhlColors.current
     val horizontalScroll = rememberScrollState()
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
     var onlyFavorites by rememberSaveable { mutableStateOf(false) }
     var sortColumn by rememberSaveable { mutableStateOf(StandingsSortColumn.RANK) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
@@ -217,12 +218,10 @@ private fun StandingsTableContent(
         }
     }
 
-    val divisionFavoritesCount = rows.count { it.teamId in favoriteTeamIds }
+    val divisionFavoritesCount = allDivisionRows.count { it.teamId in favoriteTeamIds }
 
-    val displayedRows = rows
-        .filter { row ->
-            queryMatch(row.teamName, searchQuery) && (!onlyFavorites || row.teamId in favoriteTeamIds)
-        }
+    val displayedRows = searchedRows
+        .filter { row -> !onlyFavorites || row.teamId in favoriteTeamIds }
         .let { list ->
             val comparator = when (sortColumn) {
                 StandingsSortColumn.RANK -> compareBy<StandingRow> { it.rank }
@@ -235,50 +234,19 @@ private fun StandingsTableContent(
             if (sortAscending) list.sortedWith(comparator) else list.sortedWith(comparator.reversed())
         }
 
-    val leader = rows.minByOrNull { it.rank }
-    val bestAttack = rows.maxByOrNull { it.goalsFor }
-    val bestDefense = rows.filter { it.gamesPlayed > 0 }.minByOrNull { it.goalsAgainst }
+    val leader = allDivisionRows.minByOrNull { it.rank }
+    val bestAttack = allDivisionRows.maxByOrNull { it.goalsFor }
+    val bestDefense = allDivisionRows.filter { it.gamesPlayed > 0 }.minByOrNull { it.goalsAgainst }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("standings_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (leader != null) {
-            item(key = "standings_highlights") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HighlightMetricCard(
-                        title = "Лидер",
-                        teamName = leader.teamName,
-                        metric = "${leader.points} очк.",
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (bestAttack != null) {
-                        HighlightMetricCard(
-                            title = "Атака",
-                            teamName = bestAttack.teamName,
-                            metric = "${bestAttack.goalsFor} шайб",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (bestDefense != null) {
-                        HighlightMetricCard(
-                            title = "Оборона",
-                            teamName = bestDefense.teamName,
-                            metric = "${bestDefense.goalsAgainst} проп.",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "standings_controls") {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Pinned real-time team search bar at the top of the Standings screen
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -286,21 +254,30 @@ private fun StandingsTableContent(
             ) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Поиск команды") },
+                    onValueChange = onSearchQueryChange,
+                    placeholder = { Text("Поиск команды по названию...") },
                     singleLine = true,
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Поиск команды"
+                        )
+                    },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(48.dp)
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("standings_search_clear_btn")
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = "Очистить поиск")
                             }
                         }
                     },
-                    shape = MaterialTheme.shapes.medium,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("standings_search_input")
@@ -309,6 +286,7 @@ private fun StandingsTableContent(
                     onClick = onSyncStandings,
                     enabled = !isRefreshing,
                     contentPadding = PaddingValues(horizontal = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .height(54.dp)
                         .testTag("standings_refresh_btn")
@@ -320,9 +298,82 @@ private fun StandingsTableContent(
                     )
                 }
             }
+
+            if (searchQuery.isNotBlank() && allDivisionRows.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Найдено команд: ${displayedRows.size} из ${allDivisionRows.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("standings_search_count")
+                    )
+                    TextButton(
+                        onClick = { onSearchQueryChange("") },
+                        modifier = Modifier.testTag("standings_reset_search_btn")
+                    ) {
+                        Text("Сбросить")
+                    }
+                }
+            }
         }
 
-        item(key = "standings_favorites_bar") {
+        HorizontalDivider(color = extended.cardBorder)
+
+        if (allDivisionRows.isEmpty()) {
+            EmptyDataCard(
+                title = "Турнирная таблица ЧЛХЛ",
+                description = "Таблица с командами, играми, победами, поражениями и очками загружается с $siteBaseUrl через Jsoup и сохраняется в локальную базу Room.",
+                siteBaseUrl = siteBaseUrl,
+                isRefreshing = isRefreshing,
+                onRefreshClick = onSyncStandings
+            )
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("standings_list"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (leader != null && searchQuery.isBlank()) {
+                item(key = "standings_highlights") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HighlightMetricCard(
+                            title = "Лидер",
+                            teamName = leader.teamName,
+                            metric = "${leader.points} очк.",
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (bestAttack != null) {
+                            HighlightMetricCard(
+                                title = "Атака",
+                                teamName = bestAttack.teamName,
+                                metric = "${bestAttack.goalsFor} шайб",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (bestDefense != null) {
+                            HighlightMetricCard(
+                                title = "Оборона",
+                                teamName = bestDefense.teamName,
+                                metric = "${bestDefense.goalsAgainst} проп.",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "standings_favorites_bar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -453,16 +504,33 @@ private fun StandingsTableContent(
                     }
 
                     if (displayedRows.isEmpty()) {
-                        Text(
-                            text = if (onlyFavorites) {
-                                "В этом дивизионе нет отмеченных команд. Нажмите на сердечко рядом с командой, чтобы добавить её в избранное."
-                            } else {
-                                "Команды по запросу «$searchQuery» не найдены"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    searchQuery.isNotBlank() && onlyFavorites ->
+                                        "Среди любимых команд не найдено совпадений по запросу «${searchQuery.trim()}»"
+                                    searchQuery.isNotBlank() ->
+                                        "Команды по запросу «${searchQuery.trim()}» не найдены"
+                                    else ->
+                                        "В этом дивизионе нет отмеченных команд. Нажмите на сердечко рядом с командой, чтобы добавить её в избранное."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (searchQuery.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Сбросить поиск")
+                                }
+                            }
+                        }
                     } else {
                         displayedRows.forEachIndexed { index, row ->
                             if (index > 0) {
@@ -564,13 +632,9 @@ private fun StandingsTableContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            }
         }
     }
-}
-
-private fun queryMatch(name: String, query: String): Boolean {
-    val q = query.trim().lowercase()
-    return q.isBlank() || name.lowercase().contains(q)
 }
 
 @Composable

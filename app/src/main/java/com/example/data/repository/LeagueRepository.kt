@@ -204,6 +204,7 @@ class LeagueRepository(
 
     suspend fun toggleFavoritePlayer(playerId: String) = preferencesRepository.toggleFavoritePlayer(playerId)
     suspend fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
+    suspend fun setUseDynamicColor(enabled: Boolean) = preferencesRepository.setUseDynamicColor(enabled)
     suspend fun setAutoSyncHourly(enabled: Boolean) = preferencesRepository.setAutoSyncHourly(enabled)
     suspend fun setSiteBaseUrl(url: String) = preferencesRepository.setSiteBaseUrl(url)
 

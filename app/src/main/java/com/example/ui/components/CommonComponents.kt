@@ -31,6 +31,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -79,6 +81,8 @@ fun ChlhlTopAppBar(
     title: String,
     lastSyncMillis: Long,
     isRefreshing: Boolean,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -124,6 +128,22 @@ fun ChlhlTopAppBar(
             }
         },
         actions = {
+            IconButton(
+                onClick = onToggleTheme,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("theme_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    contentDescription = if (isDarkTheme) {
+                        "Переключить на светлую тему"
+                    } else {
+                        "Переключить на тёмную тему"
+                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             IconButton(
                 onClick = onRefreshClick,
                 enabled = !isRefreshing,

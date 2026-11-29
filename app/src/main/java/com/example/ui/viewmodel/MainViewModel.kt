@@ -48,6 +48,7 @@ data class FilterState(
     val onlyFavoriteTeamsInMatches: Boolean = false,
     val selectedLeagueDivisionId: String? = null,
     val selectedLeagueSubTab: LeagueSubTab = LeagueSubTab.STANDINGS,
+    val standingsSearchQuery: String = "",
     val playerSearchQuery: String = "",
     val selectedPlayerPosition: PlayerPosition? = null,
     val selectedPlayerTeamId: String? = null,
@@ -128,6 +129,15 @@ data class MainUiState(
             return standings
                 .filter { divId == null || it.divisionId == divId }
                 .sortedBy { it.rank }
+        }
+
+    val searchedStandings: List<StandingRow>
+        get() {
+            val query = normalizeTeamQuery(filters.standingsSearchQuery)
+            if (query.isEmpty()) return filteredStandings
+            return filteredStandings.filter { row ->
+                normalizeTeamQuery(row.teamName).contains(query)
+            }
         }
 
     fun leaderboardPlayers(category: LeaderboardCategory): List<Player> {
@@ -344,6 +354,10 @@ class MainViewModel(
         filterState.update { it.copy(selectedLeagueSubTab = subTab) }
     }
 
+    fun updateStandingsSearch(query: String) {
+        filterState.update { it.copy(standingsSearchQuery = query) }
+    }
+
     fun updatePlayerSearch(query: String) {
         filterState.update { it.copy(playerSearchQuery = query) }
     }
@@ -376,6 +390,15 @@ class MainViewModel(
         viewModelScope.launch { repository.setThemeMode(mode) }
     }
 
+    fun toggleLightDarkTheme(currentlyDark: Boolean) {
+        val nextMode = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        viewModelScope.launch { repository.setThemeMode(nextMode) }
+    }
+
+    fun setUseDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { repository.setUseDynamicColor(enabled) }
+    }
+
     fun setAutoSyncHourly(enabled: Boolean) {
         viewModelScope.launch { repository.setAutoSyncHourly(enabled) }
     }
@@ -395,3 +418,6 @@ class MainViewModel(
         }
     }
 }
+
+private fun normalizeTeamQuery(raw: String): String =
+    raw.trim().lowercase().replace('ё', 'е')

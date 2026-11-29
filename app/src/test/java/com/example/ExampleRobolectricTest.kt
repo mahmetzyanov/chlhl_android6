@@ -57,4 +57,22 @@ class ExampleRobolectricTest {
       db.close()
     }
   }
+
+  @Test
+  fun `datastore persists light and dark theme preference`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefsRepo = com.example.data.local.UserPreferencesRepository(context)
+
+    prefsRepo.setThemeMode(com.example.data.model.ThemeMode.DARK)
+    prefsRepo.setUseDynamicColor(true)
+    val darkPrefs = prefsRepo.currentPreferences()
+    assertEquals(com.example.data.model.ThemeMode.DARK, darkPrefs.themeMode)
+    assertTrue(darkPrefs.useDynamicColor)
+
+    prefsRepo.setThemeMode(com.example.data.model.ThemeMode.LIGHT)
+    prefsRepo.setUseDynamicColor(false)
+    val lightPrefs = prefsRepo.currentPreferences()
+    assertEquals(com.example.data.model.ThemeMode.LIGHT, lightPrefs.themeMode)
+    assertFalse(lightPrefs.useDynamicColor)
+  }
 }

@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,8 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
@@ -26,8 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,14 +45,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ThemeMode
 import com.example.data.repository.CachePolicy
 import com.example.ui.components.DetailTopAppBar
 import com.example.ui.components.openExternalUrl
+import com.example.ui.theme.ArenaDarkBackground
+import com.example.ui.theme.ArenaDarkPrimary
+import com.example.ui.theme.IceLightBackground
+import com.example.ui.theme.IceLightPrimary
 import com.example.ui.theme.LocalChlhlColors
 import com.example.ui.viewmodel.ChlhlSyncUiState
 import com.example.ui.viewmodel.DataLoadStatus
@@ -52,9 +68,11 @@ import com.example.ui.viewmodel.DataLoadStatus
 @Composable
 fun SettingsScreen(
     themeMode: ThemeMode,
+    useDynamicColor: Boolean,
     syncState: ChlhlSyncUiState,
     onBackClick: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onUseDynamicColorChange: (Boolean) -> Unit,
     onAutoSyncChange: (Boolean) -> Unit,
     onSiteUrlSave: (String) -> Unit,
     onSyncAll: () -> Unit,
@@ -99,37 +117,80 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = "Тема оформления",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "По умолчанию приложение автоматически переключается между светлой и тёмной темой системы.",
+                            text = "Переключайте светлую и тёмную тему в реальном времени — выбор автоматически сохраняется в DataStore.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
 
-                        ThemeOptionRow(
-                            title = "Системная (авто)",
-                            selected = themeMode == ThemeMode.SYSTEM,
-                            onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
-                            tag = "theme_system"
-                        )
-                        ThemeOptionRow(
-                            title = "Светлая (холодный лёд)",
-                            selected = themeMode == ThemeMode.LIGHT,
-                            onClick = { onThemeModeChange(ThemeMode.LIGHT) },
-                            tag = "theme_light"
-                        )
-                        ThemeOptionRow(
-                            title = "Тёмная (графит арены)",
-                            selected = themeMode == ThemeMode.DARK,
-                            onClick = { onThemeModeChange(ThemeMode.DARK) },
-                            tag = "theme_dark"
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeModePreviewCard(
+                                title = "Системная",
+                                icon = Icons.Outlined.BrightnessAuto,
+                                previewBackground = IceLightBackground,
+                                previewAccent = ArenaDarkBackground,
+                                selected = themeMode == ThemeMode.SYSTEM,
+                                onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
+                                tag = "theme_system",
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemeModePreviewCard(
+                                title = "Светлая",
+                                icon = Icons.Outlined.LightMode,
+                                previewBackground = IceLightBackground,
+                                previewAccent = IceLightPrimary,
+                                selected = themeMode == ThemeMode.LIGHT,
+                                onClick = { onThemeModeChange(ThemeMode.LIGHT) },
+                                tag = "theme_light",
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemeModePreviewCard(
+                                title = "Тёмная",
+                                icon = Icons.Outlined.DarkMode,
+                                previewBackground = ArenaDarkBackground,
+                                previewAccent = ArenaDarkPrimary,
+                                selected = themeMode == ThemeMode.DARK,
+                                onClick = { onThemeModeChange(ThemeMode.DARK) },
+                                tag = "theme_dark",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            HorizontalDivider(color = extended.cardBorder)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Динамические цвета (Material You)",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Подстраивать палитру интерфейса под обои устройства (Android 12+).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Switch(
+                                    checked = useDynamicColor,
+                                    onCheckedChange = onUseDynamicColorChange,
+                                    modifier = Modifier.testTag("dynamic_color_switch")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -386,27 +447,70 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun ThemeOptionRow(
+private fun ThemeModePreviewCard(
     title: String,
+    icon: ImageVector,
+    previewBackground: Color,
+    previewAccent: Color,
     selected: Boolean,
     onClick: () -> Unit,
-    tag: String
+    tag: String,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
+    val extended = LocalChlhlColors.current
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else extended.cardBorder
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+
+    Surface(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
             .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
     ) {
-        RadioButton(
-            selected = selected,
-            onClick = onClick
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(previewBackground)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(previewAccent)
+                )
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }

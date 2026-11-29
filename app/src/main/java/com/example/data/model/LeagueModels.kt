@@ -213,6 +213,7 @@ data class UserPreferences(
     val favoriteTeamIds: Set<String> = emptySet(),
     val favoritePlayerIds: Set<String> = emptySet(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val useDynamicColor: Boolean = false,
     val autoSyncHourly: Boolean = true,
     val lastSyncMillis: Long = 0L,
     val siteBaseUrl: String = "https://www.chlhl.ru"

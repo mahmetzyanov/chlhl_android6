@@ -1,9 +1,12 @@
 package com.example
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -62,6 +65,7 @@ import com.example.ui.screens.PlayersScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TeamDetailScreen
 import com.example.ui.theme.ChlhlTheme
+import com.example.ui.theme.resolveDarkTheme
 import com.example.ui.viewmodel.ChlhlSyncViewModel
 import com.example.ui.viewmodel.LeagueSubTab
 import com.example.ui.viewmodel.MainViewModel
@@ -79,9 +83,32 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = viewModel(factory = mainFactory)
             val syncViewModel: ChlhlSyncViewModel = viewModel(factory = syncFactory)
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val isDarkTheme = resolveDarkTheme(uiState.preferences.themeMode)
 
-            ChlhlTheme(themeMode = uiState.preferences.themeMode) {
-                ChlhlAppShell(viewModel = viewModel, syncViewModel = syncViewModel)
+            LaunchedEffect(isDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+            }
+
+            ChlhlTheme(
+                themeMode = uiState.preferences.themeMode,
+                useDynamicColor = uiState.preferences.useDynamicColor
+            ) {
+                ChlhlAppShell(
+                    viewModel = viewModel,
+                    syncViewModel = syncViewModel,
+                    isDarkTheme = isDarkTheme
+                )
             }
         }
     }
@@ -98,7 +125,8 @@ private data class TopLevelDestination(
 @Composable
 private fun ChlhlAppShell(
     viewModel: MainViewModel,
-    syncViewModel: ChlhlSyncViewModel
+    syncViewModel: ChlhlSyncViewModel,
+    isDarkTheme: Boolean
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -196,6 +224,8 @@ private fun ChlhlAppShell(
                             title = topBarTitle,
                             lastSyncMillis = uiState.preferences.lastSyncMillis,
                             isRefreshing = uiState.isRefreshing,
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = { viewModel.toggleLightDarkTheme(isDarkTheme) },
                             onRefreshClick = viewModel::refreshNow,
                             onSettingsClick = { navController.navigate(SettingsRoute) }
                         )
@@ -259,6 +289,7 @@ private fun ChlhlAppShell(
                                 state = uiState,
                                 onSelectDivision = viewModel::selectLeagueDivision,
                                 onSelectSubTab = viewModel::selectLeagueSubTab,
+                                onStandingsSearchChange = viewModel::updateStandingsSearch,
                                 onRefresh = viewModel::refreshNow,
                                 onSyncStandings = syncViewModel::syncStandingsOnly,
                                 onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
@@ -366,9 +397,11 @@ private fun ChlhlAppShell(
                         composable<SettingsRoute> {
                             SettingsScreen(
                                 themeMode = uiState.preferences.themeMode,
+                                useDynamicColor = uiState.preferences.useDynamicColor,
                                 syncState = syncUiState,
                                 onBackClick = { navController.popBackStack() },
                                 onThemeModeChange = viewModel::setThemeMode,
+                                onUseDynamicColorChange = viewModel::setUseDynamicColor,
                                 onAutoSyncChange = syncViewModel::setAutoSyncHourly,
                                 onSiteUrlSave = syncViewModel::setSiteBaseUrl,
                                 onSyncAll = syncViewModel::syncAll,

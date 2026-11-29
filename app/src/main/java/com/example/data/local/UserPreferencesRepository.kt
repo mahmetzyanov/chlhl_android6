@@ -25,6 +25,7 @@ class UserPreferencesRepository(private val context: Context) {
         val FAVORITE_TEAMS = stringSetPreferencesKey("favorite_team_ids")
         val FAVORITE_PLAYERS = stringSetPreferencesKey("favorite_player_ids")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val AUTO_SYNC_HOURLY = booleanPreferencesKey("auto_sync_hourly")
         val LAST_SYNC_MILLIS = longPreferencesKey("last_sync_millis")
         val SITE_BASE_URL = stringPreferencesKey("site_base_url")
@@ -39,6 +40,7 @@ class UserPreferencesRepository(private val context: Context) {
             favoriteTeamIds = prefs[Keys.FAVORITE_TEAMS] ?: emptySet(),
             favoritePlayerIds = prefs[Keys.FAVORITE_PLAYERS] ?: emptySet(),
             themeMode = themeMode,
+            useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             autoSyncHourly = prefs[Keys.AUTO_SYNC_HOURLY] ?: true,
             lastSyncMillis = prefs[Keys.LAST_SYNC_MILLIS] ?: 0L,
             siteBaseUrl = prefs[Keys.SITE_BASE_URL]?.ifBlank { DEFAULT_SITE_URL } ?: DEFAULT_SITE_URL
@@ -70,6 +72,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.userPreferencesDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.USE_DYNAMIC_COLOR] = enabled
         }
     }
 
