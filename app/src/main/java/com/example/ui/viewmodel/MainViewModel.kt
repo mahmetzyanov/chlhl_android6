@@ -173,7 +173,9 @@ data class MainUiState(
         get() = filteredMatches.groupBy { it.dateLabel }
 
     val activeLeagueDivisionId: String?
-        get() = filters.selectedLeagueDivisionId ?: divisions.firstOrNull()?.id
+        get() = filters.selectedLeagueDivisionId
+            ?: divisions.firstOrNull { div -> standings.any { it.divisionId == div.id } }?.id
+            ?: divisions.firstOrNull()?.id
 
     val filteredStandings: List<StandingRow>
         get() {

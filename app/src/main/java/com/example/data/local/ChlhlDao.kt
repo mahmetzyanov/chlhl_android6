@@ -150,6 +150,7 @@ interface ChlhlDao {
         standings: List<StandingEntity>
     ) {
         if (divisions.isNotEmpty()) {
+            clearDivisions()
             insertDivisions(divisions)
         }
         if (teams.isNotEmpty()) {

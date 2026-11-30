@@ -11,6 +11,11 @@ object ChlhlSiteConfig {
     const val CONNECT_TIMEOUT_SEC = 12L
     const val READ_TIMEOUT_SEC = 18L
 
+    val TOURNAMENTS_PATH_CANDIDATES = listOf(
+        "/tournaments",
+        "/championship"
+    )
+
     val CALENDAR_PATH_CANDIDATES = listOf(
         "/calendar",
         "/schedule",
@@ -20,6 +25,7 @@ object ChlhlSiteConfig {
     )
 
     val STANDINGS_PATH_CANDIDATES = listOf(
+        "/tournaments",
         "/standings",
         "/tables",
         "/table",
@@ -28,12 +34,14 @@ object ChlhlSiteConfig {
     )
 
     val TEAMS_PATH_CANDIDATES = listOf(
+        "/participants/teams",
         "/teams",
         "/komandy",
         "/clubs"
     )
 
     val PLAYERS_PATH_CANDIDATES = listOf(
+        "/participants/players",
         "/players",
         "/stats",
         "/statistics",
@@ -41,12 +49,19 @@ object ChlhlSiteConfig {
         "/igroki"
     )
 
+    val TOURNAMENTS_LINK_KEYWORDS = listOf("все дивизионы", "чемпионат", "турнир", "tournaments")
     val CALENDAR_LINK_KEYWORDS = listOf("календар", "расписан", "матч", "игр", "calendar", "schedule", "match")
     val STANDINGS_LINK_KEYWORDS = listOf("таблиц", "турнир", "дивизион", "standing", "table")
     val TEAMS_LINK_KEYWORDS = listOf("команд", "клуб", "состав", "team")
     val PLAYERS_LINK_KEYWORDS = listOf("игрок", "статистик", "бомбардир", "снайпер", "player", "stat", "leader")
 
     object Selectors {
+        const val TOURNAMENT_ARCHIVE_LINK = "section.blk-tarchive a.blk-tarchive__link[href*=/tournament/]"
+        const val TOURNAMENT_HEADER_TITLE = ".blk-tournamentheader__title"
+        const val JOINSPORT_CALENDAR_UNIT = "section.blk-tcalendar .blk-tcalendar__unit"
+        const val JOINSPORT_STATS_ROW = ".custom-table-stats .custom-table__line"
+        const val JOINSPORT_STATS_CARD = ".players-cards__item"
+
         const val MATCH_CARD = ".match-card, .game-card, .match-item, .schedule-item, article.match, tr.match-row"
         const val MATCH_DIVISION = ".division, .league, .match-division, [data-division]"
         const val MATCH_DATE = ".date, .match-date, .game-date, time"
@@ -61,8 +76,8 @@ object ChlhlSiteConfig {
         const val PROTOCOL_PERIOD = ".period-score, .periods td, [data-period]"
         const val PROTOCOL_EVENT = ".protocol-event, .match-event, .goal-row, .penalty-row, table.protocol tbody tr"
 
-        const val STANDINGS_TABLE = "table.standings, table.tournament-table, table.league-table, table"
-        const val TEAM_CARD = ".team-card, .club-card, .team-item"
+        const val STANDINGS_TABLE = "table.table--table, table.standings, table.tournament-table, table.league-table, table"
+        const val TEAM_CARD = ".team-card, .club-card, .team-item, .blk-tteams__item"
         const val PLAYER_CARD = ".player-card, .roster-player, .player-row"
         const val PLAYER_PROFILE_ROOT = ".player-profile, .player-dossier, main, body"
         const val PLAYER_CAREER_TABLE = "table.career, table.career-history, .career table"
