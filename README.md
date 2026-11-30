@@ -1,6 +1,6 @@
 # ЧЛХЛ — Android-приложение Челябинской любительской хоккейной лиги
 
-Нативное Android-приложение для отслеживания расписания предстоящих и результатов прошедших матчей, турнирных таблиц по дивизионам, рейтингов бомбардиров и подробной статистики хоккеистов на основе данных с официального сайта [`www.chlhl.ru`](https://www.chlhl.ru).
+Нативное Android-приложение для отслеживания турнирных таблиц по дивизионам, статистики игроков и команд, расписания предстоящих и результатов прошедших матчей на основе данных с официального сайта [`www.chlhl.ru`](https://www.chlhl.ru).
 
 - **Минимальная версия Android:** Android 6.0 Marshmallow (API 23)
 - **Целевая версия Android:** Android 16 (API 36)
@@ -13,22 +13,247 @@
 
 ## Основные возможности
 
+Нижняя панель навигации содержит 5 разделов (слева направо): **Лига**, **Игроки**, **Матчи**, **Команды**, **Избранное**.
+
+- **Лига (Турнирная таблица и рейтинги):** данные по дивизионам (место, команда, игры, победы, ВО, поражения, ПО, шайбы, разница шайб, очки), закреплённая строка поиска команд в реальном времени, сортировка по столбцам, кнопка-сердечко для добавления команды в избранное, сводка лидеров по очкам, атаке и обороне, а также рейтинги бомбардиров, снайперов, ассистентов и штрафников.
+- **Игроки:** поиск хоккеистов, фильтры по амплуа и команде, подробные карточки игроков (антропометрия, хват клюшки, статистика, история клубов, достижения).
 - **Матчи (Предстоящие / LIVE / Прошедшие):** дата, время вбрасывания (часовой пояс Челябинска), ледовая арена с быстрым открытием на карте, счёт по периодам, протокол голов и штрафов, фильтры по дивизиону, дате, арене, поиску и любимым командам.
-- **Турнирная таблица лиги:** данные по дивизионам (место, команда, игры, победы, победы в ОТ/Б, поражения, поражения в ОТ/Б, шайбы, разница шайб, очки), сортировка по столбцам, закреплённая строка поиска команд в реальном времени и сводка лидеров по очкам, атаке и обороне.
-- **Любимые команды (`favorites` в Room):** кнопка-сердечко в турнирной таблице и профиле команды, фильтр «Любимые» и отдельный раздел «Избранное» для отслеживания позиций, статистики и ближайших игр выбранных команд.
-- **Игроки и рейтинги:** поиск хоккеистов, фильтры по амплуа и команде, рейтинги бомбардиров, снайперов, ассистентов и штрафников, подробные карточки игроков (антропометрия, хват клюшки, статистика, история команд, достижения).
+- **Команды:** каталог всех команд лиги с подробной командной статистикой (игры, победы, поражения, шайбы, разница шайб, процент побед, очки, форма последних матчей, средняя результативность и ближайший матч), поиском, фильтрами по дивизионам и любимым командам, сортировкой (по очкам, победам, атаке, обороне, названию) и переходом в профиль команды.
+- **Избранное (`favorites` в Room):** отдельное представление для отслеживания выбранных команд с текущей позицией в таблице, показателями и ближайшим матчем, а также список избранных игроков.
 - **Динамическая смена тем:** мгновенное переключение светлой («Холодный лёд») и тёмной («Графит арены») тем кнопкой в верхней панели или в настройках, поддержка Material You на Android 12+ и сохранение выбора в **DataStore**.
 - **Офлайн-режим и синхронизация:** загрузка данных с `www.chlhl.ru` через **OkHttp + Jsoup**, локальное кэширование в **Room**, ручное обновление по кнопке или свайпом вниз и тихая фоновая синхронизация раз в час через **WorkManager** (без push-уведомлений).
 
 ---
 
+## Подробная инструкция: как собрать APK-файл на локальном компьютере (Windows / Linux / macOS)
+
+В проекте настроены:
+- **Gradle:** `9.3.1` (указан в `gradle/wrapper/gradle-wrapper.properties`)
+- **JDK:** Java 17 или Java 21 (рекомендуется **JDK 17** или **JDK 21 LTS**)
+- **Android SDK:** `compileSdk = 36` (minor 1 / Android 16), `minSdk = 23`
+- **Ключ подписи для Debug-сборки:** хранится в корне проекта в закодированном виде `debug.keystore.base64` — перед первой локальной сборкой его нужно декодировать в `debug.keystore` (см. шаг ниже).
+
+Ниже приведены инструкции для **Windows**, **Linux** и **macOS**, а также самый простой вариант через графический интерфейс **Android Studio**.
+
+---
+
+### Быстрый способ (для всех ОС): сборка APK через Android Studio
+
+Если вы не хотите настраивать переменные среды и SDK вручную:
+
+1. Установите актуальную версию **Android Studio** с [developer.android.com/studio](https://developer.android.com/studio).
+2. Распакуйте архив проекта или клонируйте репозиторий на компьютер.
+3. **Декодируйте `debug.keystore.base64` в `debug.keystore`** в корне проекта (команда для вашей ОС приведена в разделе ниже).
+4. Откройте корневую папку проекта в **Android Studio → Open**.
+5. Дождитесь завершения синхронизации **Gradle Sync** (Android Studio автоматически скачает нужный Android SDK Platform 36 и Build-Tools).
+6. В верхнем меню выберите **Build → Generate App Bundles or APKs → Generate APKs** (или **Build → Build Bundle(s) / APK(s) → Build APK(s)**).
+7. После завершения сборки нажмите **locate** во всплывающем уведомлении — готовый файл будет находиться по пути:
+   ```text
+   app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+---
+
+### Сборка APK через командную строку на Windows
+
+#### Шаг 1. Установите необходимые инструменты
+1. **JDK 17 или 21** (например, Eclipse Temurin):
+   ```powershell
+   winget install EclipseAdoptium.Temurin.21.JDK
+   ```
+2. **Android SDK:** установите **Android Studio** (SDK автоматически установится в `%LOCALAPPDATA%\Android\Sdk`) или скачайте *Command line tools only* со страницы Android Studio.
+3. **Gradle 9.3.1** (если в папке проекта нет файла `gradlew.bat`):
+   - Установите через `winget` или [gradle.org/releases](https://gradle.org/releases/):
+     ```powershell
+     winget install Gradle.Gradle
+     ```
+   - Если в папке проекта присутствует `gradlew.bat`, устанавливать Gradle отдельно не требуется — используйте `.\gradlew.bat`.
+
+#### Шаг 2. Настройте переменные окружения (PowerShell)
+Откройте **PowerShell** в корневой папке проекта и укажите пути к JDK и Android SDK (подставьте ваш фактический путь к JDK, если версия отличается):
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+$env:PATH = "$env:ANDROID_HOME\cmdline-tools\latest\bin;$env:ANDROID_HOME\platform-tools;$env:PATH"
+```
+*(Чтобы сохранить переменные навсегда, добавьте `ANDROID_HOME` и `ANDROID_SDK_ROOT` через «Параметры системы → Переменные среды».)*
+
+#### Шаг 3. Установите компоненты Android SDK 36 и примите лицензии
+```powershell
+sdkmanager --licenses
+sdkmanager "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+```
+*(Если какой-либо пакет уже установлен через Android Studio, `sdkmanager` просто пропустит его.)*
+
+#### Шаг 4. Создайте файл `debug.keystore` из `debug.keystore.base64`
+В корне проекта выполните в PowerShell:
+```powershell
+[IO.File]::WriteAllBytes("$PWD\debug.keystore", [Convert]::FromBase64String((Get-Content -Raw "$PWD\debug.keystore.base64")))
+```
+*(Альтернатива в обычной командной строке `cmd.exe`: `certutil -decode debug.keystore.base64 debug.keystore`.)*
+
+#### Шаг 5. Соберите Debug APK
+```powershell
+# Если есть gradlew.bat:
+.\gradlew.bat :app:assembleDebug
+
+# Или при использовании установленного системного Gradle:
+gradle :app:assembleDebug
+```
+Готовый APK появится здесь:
+```text
+app\build\outputs\apk\debug\app-debug.apk
+```
+
+---
+
+### Сборка APK через командную строку на Linux (Ubuntu / Debian / Fedora / Arch)
+
+#### Шаг 1. Установите JDK, unzip и Gradle
+- **Ubuntu / Debian:**
+  ```bash
+  sudo apt update
+  sudo apt install -y openjdk-21-jdk wget unzip
+  ```
+- **Fedora:**
+  ```bash
+  sudo dnf install -y java-21-openjdk-devel wget unzip
+  ```
+- **Arch Linux:**
+  ```bash
+  sudo pacman -S jdk21-openjdk wget unzip gradle
+  ```
+
+Если в проекте нет `./gradlew`, установите Gradle 9.3.1 (например, через [SDKMAN!](https://sdkman.io/)):
+```bash
+curl -s "https://get.sdkman.io" | bash
+source "$HOME/.sdkman/bin/sdkman-init.sh"
+sdk install gradle 9.3.1
+```
+
+#### Шаг 2. Установите Android SDK (если Android Studio не установлена)
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+mkdir -p "$ANDROID_HOME/cmdline-tools"
+
+wget -O /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+```
+*(Если Android Studio уже установлена, Android SDK обычно уже лежит в `~/Android/Sdk` — просто выполните `export ANDROID_HOME=...` и `export PATH=...`.)*
+
+Установите платформы и примите лицензии:
+```bash
+yes | sdkmanager --licenses
+sdkmanager "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+```
+
+#### Шаг 3. Декодируйте `debug.keystore` и соберите APK
+Перейдите в корневую папку проекта и выполните:
+```bash
+base64 -d debug.keystore.base64 > debug.keystore
+
+# Если в проекте есть ./gradlew:
+chmod +x ./gradlew
+./gradlew :app:assembleDebug
+
+# Или с системным Gradle:
+gradle :app:assembleDebug
+```
+Готовый APK будет находиться по пути:
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
+### Сборка APK через командную строку на macOS (Apple Silicon и Intel)
+
+#### Шаг 1. Установите JDK 21, Android Command-Line Tools и Gradle через Homebrew
+Убедитесь, что установлен [Homebrew](https://brew.sh/), и выполните в терминале:
+```bash
+brew install openjdk@21 gradle
+brew install --cask android-commandlinetools
+```
+*(Либо установите `brew install --cask android-studio`, и SDK будет находиться в `~/Library/Android/sdk`.)*
+
+#### Шаг 2. Настройте переменные среды (`~/.zshrc`)
+Для **Apple Silicon (M1/M2/M3/M4):**
+```bash
+export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export PATH="$JAVA_HOME/bin:/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+```
+Для **Intel Mac** замените `/opt/homebrew` на `/usr/local`.
+
+#### Шаг 3. Установите Android SDK 36 и примите лицензии
+```bash
+yes | sdkmanager --licenses
+sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+```
+
+#### Шаг 4. Декодируйте `debug.keystore` и соберите APK
+В корневой папке проекта выполните:
+```bash
+base64 -D -i debug.keystore.base64 -o debug.keystore
+
+# Если в проекте есть ./gradlew:
+chmod +x ./gradlew
+./gradlew :app:assembleDebug
+
+# Или с системным Gradle:
+gradle :app:assembleDebug
+```
+Готовый APK будет находиться по пути:
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
+### Сборка подписанного Release APK (для всех ОС)
+
+Если вам нужен релизный `app-release.apk`, подписанный собственным ключом:
+
+1. **Создайте собственный файл ключей** (алиас ключа в `app/build.gradle.kts` — `upload`):
+   ```bash
+   keytool -genkeypair -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   ```
+2. **Передайте параметры ключа через переменные окружения и запустите сборку:**
+   - **Linux / macOS:**
+     ```bash
+     export KEYSTORE_PATH="$(pwd)/my-upload-key.jks"
+     export STORE_PASSWORD="ваш_пароль_хранилища"
+     export KEY_PASSWORD="ваш_пароль_ключа"
+     gradle :app:assembleRelease
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $env:KEYSTORE_PATH = "$PWD\my-upload-key.jks"
+     $env:STORE_PASSWORD = "ваш_пароль_хранилища"
+     $env:KEY_PASSWORD = "ваш_пароль_ключа"
+     gradle :app:assembleRelease
+     ```
+3. Готовый релизный файл появится по пути:
+   ```text
+   app/build/outputs/apk/release/app-release.apk
+   ```
+
+> **Проверка тестами перед установкой:** в любой ОС вы можете прогнать все модульные и Robolectric-тесты командой `gradle :app:testDebugUnitTest` (или `./gradlew :app:testDebugUnitTest`).
+
+---
+
 ## Подробная инструкция по установке приложения на телефон
 
-Установить приложение на смартфон с Android 6.0 и выше можно тремя способами: через готовый APK-файл, через Android Studio или через командную строку (Gradle + ADB).
+Установить собранный APK на смартфон с Android 6.0 и выше можно тремя способами: скопировав APK-файл на телефон, напрямую из Android Studio или через ADB.
 
 ### Способ 1. Установка готового APK-файла напрямую на телефон (самый простой)
 
-Подходит, если у вас уже есть собранный файл `app-debug.apk` или `app-release.apk` (например, вы скачали APK из меню экспорта проекта или собрали его на компьютере).
+Подходит, если у вас уже есть собранный файл `app-debug.apk` или `app-release.apk`.
 
 #### Шаг 1. Перенесите APK на смартфон
 Выберите любой удобный способ:
@@ -52,19 +277,11 @@
 
 #### Шаг 3. Запустите приложение
 1. После завершения установки нажмите **«Открыть»** (или найдите иконку **«ЧЛХЛ»** на рабочем столе телефона).
-2. Убедитесь, что на смартфоне включён интернет (Wi-Fi или мобильная сеть) — при первом запуске приложение загрузит актуальные матчи, турнирную таблицу и статистику с `www.chlhl.ru` и сохранит их в локальную базу Room.
+2. Убедитесь, что на смартфоне включён интернет (Wi-Fi или мобильная сеть) — при первом запуске приложение загрузит актуальные матчи, турнирную таблицу, команды и статистику с `www.chlhl.ru` и сохранит их в локальную базу Room.
 
 ---
 
-### Способ 2. Сборка и установка на телефон через Android Studio (по USB или Wi-Fi)
-
-Подходит, если вы экспортировали исходный код проекта (ZIP или GitHub-репозиторий) и хотите собрать приложение самостоятельно.
-
-#### Что потребуется на компьютере
-- **Android Studio** (актуальная стабильная версия с поддержкой AGP 8+ / Kotlin 2+).
-- **JDK 17** (встроена в Android Studio).
-- **Android SDK Platform 36** (автоматически предложит установить SDK Manager в Android Studio).
-- USB-кабель с поддержкой передачи данных (или общая сеть Wi-Fi для устройств на Android 11+).
+### Способ 2. Установка на телефон через Android Studio (по USB или Wi-Fi)
 
 #### Шаг 1. Подготовьте телефон (включите отладку по USB)
 1. Откройте на телефоне **Настройки → О телефоне** (на некоторых моделях: **Сведения о ПО**).
@@ -73,58 +290,37 @@
 4. Включите **«Отладка по USB»** (USB Debugging).
    - *Для Xiaomi/Redmi/POCO:* также рекомендуется включить пункт **«Установка через USB»** (Install via USB).
 
-#### Шаг 2. Откройте проект и подключите телефон
-1. Распакуйте архив проекта или клонируйте репозиторий на компьютер.
-2. Запустите **Android Studio → Open** и выберите корневую папку проекта.
-3. Дождитесь завершения синхронизации **Gradle Sync** (загрузка зависимостей займёт 1–3 минуты при первом открытии).
-4. Подключите телефон к компьютеру кабелем USB.
-5. На экране телефона появится окно **«Разрешить отладку по USB?»** — поставьте галочку *«Всегда разрешать для этого компьютера»* и нажмите **«Разрешить»**.
+#### Шаг 2. Подключите телефон и запустите проект
+1. Откройте проект в **Android Studio** и дождитесь завершения **Gradle Sync**.
+2. Подключите телефон к компьютеру кабелем USB и на телефоне нажмите **«Разрешить отладку по USB»**.
    - *Альтернатива без кабеля (Android 11+):* в Android Studio откройте **Device Manager → Pair Devices Using Wi-Fi** и отсканируйте QR-код из меню телефона **Для разработчиков → Отладка по Wi-Fi**.
-
-#### Шаг 3. Установите и запустите приложение
-1. В верхней панели Android Studio убедитесь, что в списке устройств выбран ваш смартфон, а в конфигурации запуска — `app`.
-2. Нажмите зелёную кнопку **Run (▶)** (или сочетание `Shift + F10` / `Ctrl + R`).
-3. Android Studio соберёт APK, автоматически установит приложение **«ЧЛХЛ»** на телефон и запустит его.
+3. Выберите свой смартфон в списке устройств в верхней панели Android Studio и нажмите **Run (▶)** (`Shift + F10` / `Ctrl + R`).
 
 ---
 
-### Способ 3. Сборка и установка через терминал (Gradle + ADB)
+### Способ 3. Установка собранного APK через ADB (терминал)
 
-Если вы предпочитаете командную строку (Linux / macOS / Windows):
-
-1. Проверьте, что телефон виден по ADB:
+1. Проверьте, что телефон виден компьютеру:
    ```bash
    adb devices
    ```
-   В выводе должна появиться строка вида `<ID_устройства>    device`.
+   В списке должно отображаться `<ID_устройства>    device`.
 
-2. Соберите отладочный APK:
-   ```bash
-   ./gradlew :app:assembleDebug
-   ```
-   *(Если в окружении установлен системный Gradle без обёртки, выполните `gradle :app:assembleDebug`.)*
-
-3. Готовый файл появится по пути:
-   ```text
-   app/build/outputs/apk/debug/app-debug.apk
-   ```
-
-4. Установите APK на подключённый телефон:
+2. Установите собранный APK на телефон:
    ```bash
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
-
-5. Для запуска модульных и Robolectric-тестов выполните:
-   ```bash
-   ./gradlew :app:testDebugUnitTest
-   ```
+   *(Для релизной сборки укажите путь `app/build/outputs/apk/release/app-release.apk`.)*
 
 ---
 
-## Частые вопросы и решение проблем при установке
+## Частые вопросы и решение проблем при сборке и установке
 
 | Проблема | Причина и решение |
 |---|---|
+| **Ошибка сборки: `Keystore file '.../debug.keystore' not found`** | Перед первой локальной сборкой нужно декодировать `debug.keystore.base64` в `debug.keystore` (см. команды выше для Windows / Linux / macOS). |
+| **Ошибка сборки: `SDK location not found`** | Не заданы переменные среды `ANDROID_HOME` / `ANDROID_SDK_ROOT`. Укажите путь к папке Android SDK или откройте проект в Android Studio. |
+| **Ошибка сборки: `Unsupported class file major version` / версия Java** | Проверьте `java -version`. Для сборки требуется **JDK 17** или **JDK 21** (установите `JAVA_HOME` на нужную версию JDK). |
 | **«Приложение не установлено» / конфликт пакета** | На телефоне уже установлена версия приложения с другой цифровой подписью. Удалите предыдущую версию **«ЧЛХЛ»** и повторите установку APK. |
 | **Предупреждение Google Play Защиты** | Стандартное уведомление для APK, собранных локально вне Google Play. Нажмите **«Подробнее» → «Всё равно установить»**. |
 | **«Ошибка синтаксического анализа пакета»** | Файл APK скачался не полностью или версия Android ниже 6.0 (API 23). Скачайте APK повторно и проверьте версию Android в настройках устройства. |
