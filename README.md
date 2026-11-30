@@ -17,9 +17,10 @@
 
 - **Лига (Турнирная таблица и рейтинги):** данные по дивизионам (место, команда, игры, победы, ВО, поражения, ПО, шайбы, разница шайб, очки), закреплённая строка поиска команд в реальном времени, сортировка по столбцам, кнопка-сердечко для добавления команды в избранное, сводка лидеров по очкам, атаке и обороне, рейтинги бомбардиров, снайперов, ассистентов и штрафников, а также быстрое обновление таблицы свайпом вниз.
 - **Игроки:** поиск хоккеистов, фильтры по амплуа и команде, подробные карточки игроков (антропометрия, хват клюшки, статистика, история клубов, достижения) с обновлением профиля по свайпу вниз.
-- **Матчи (Предстоящие / LIVE / Прошедшие):** дата, время вбрасывания (часовой пояс Челябинска), ледовая арена с быстрым открытием на карте, счёт по периодам, протокол голов и штрафов, фильтры по дивизиону, дате, арене, поиску и любимым командам.
+- **Матчи (Предстоящие / LIVE / Прошедшие):** дата, время вбрасывания (часовой пояс Челябинска), ледовая арена с быстрым открытием на карте, счёт по периодам, протокол голов и штрафов, интерактивный **виджет календаря** (быстрая лента игровых дней, кнопка «Сегодня» и раскрываемая сетка месяца с индикаторами матчей), а также фильтры по дивизиону, дате, арене, поиску и любимым командам.
 - **Команды:** каталог всех команд лиги с подробной командной статистикой (игры, победы, поражения, шайбы, разница шайб, процент побед, очки, форма последних матчей, средняя результативность и ближайший матч), закреплённой панелью поиска, фильтрами по дивизионам и любимым командам, сортировкой (по очкам, победам, атаке, обороне, названию) и переходом в профиль команды.
-- **Избранное (`favorites` в Room):** отдельное представление для отслеживания выбранных команд с текущей позицией в таблице, показателями и ближайшим матчем, а также список избранных игроков.
+- **Избранное (`favorites` в Room):** отдельное представление для отслеживания выбранных команд с текущей позицией в таблице, показателями и ближайшим матчем, статус-баннер уведомлений, а также список избранных игроков.
+- **Плавная навигация:** направленные анимации переходов (Material 3 Shared-Axis X) между основными разделами, плавные переходы для детальных экранов, анимированная смена заголовка в верхней панели и пружинный отклик активной вкладки.
 - **Pull-to-Refresh (обновление по свайпу вниз):** реализован на базе Material 3 `PullToRefreshBox` (`ChlhlPullToRefreshBox`) для всех 5 основных разделов (**Лига**, **Игроки**, **Матчи**, **Команды**, **Избранное**) и всех 3 детальных экранов (**Протокол матча**, **Профиль команды**, **Карточка игрока**):
   - работает даже при пустых списках, активных фильтрах или состоянии первичной загрузки благодаря обёртке `ScrollableEmptyContainer`;
   - на вкладке **«Таблица»** раздела «Лига» запускает целевую синхронизацию турнирной таблицы (`syncStandingsOnly()`), на детальных экранах матча и игрока обновляет конкретный объект с автоматическим переходом на обновление списка, если прямая ссылка (`sourceUrl`) отсутствует;
@@ -36,7 +37,7 @@
 - **Gradle:** `9.3.1` (указан в `gradle/wrapper/gradle-wrapper.properties`)
 - **JDK:** Java 17 или Java 21 (рекомендуется **JDK 17** или **JDK 21 LTS**)
 - **Android SDK:** `compileSdk = 36` (minor 1 / Android 16), `minSdk = 23`
-- **Ключ подписи для Debug-сборки:** хранится в корне проекта в закодированном виде `debug.keystore.base64` — перед первой локальной сборкой его нужно декодировать в `debug.keystore` (см. шаг ниже).
+- **Ключ подписи для Debug-сборки (`debug.keystore`):** `app/build.gradle.kts` ожидает файл `debug.keystore` в корне проекта (пароль `android`, алиас `androiddebugkey`). При экспорте архива или публикации на GitHub файл `debug.keystore.base64` может отсутствовать — в этом случае просто **создайте `debug.keystore` одной командой `keytool`** (или скопируйте системный `~/.android/debug.keystore`), см. инструкцию ниже.
 
 Ниже приведены инструкции для **Windows**, **Linux** и **macOS**, а также самый простой вариант через графический интерфейс **Android Studio**.
 
@@ -48,7 +49,12 @@
 
 1. Установите актуальную версию **Android Studio** с [developer.android.com/studio](https://developer.android.com/studio).
 2. Распакуйте архив проекта или клонируйте репозиторий на компьютер.
-3. **Декодируйте `debug.keystore.base64` в `debug.keystore`** в корне проекта (команда для вашей ОС приведена в разделе ниже).
+3. **Создайте файл `debug.keystore` в корне проекта** (один раз перед первой сборкой):
+   - Выполните в терминале (в корневой папке проекта):
+     ```bash
+     keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+     ```
+   - *(Альтернатива: если Android Studio уже запускалась на этом компьютере, можно просто скопировать готовый `~/.android/debug.keystore` — на Windows `%USERPROFILE%\.android\debug.keystore` — в корень проекта.)*
 4. Откройте корневую папку проекта в **Android Studio → Open**.
 5. Дождитесь завершения синхронизации **Gradle Sync** (Android Studio автоматически скачает нужный Android SDK Platform 36 и Build-Tools).
 6. В верхнем меню выберите **Build → Generate App Bundles or APKs → Generate APKs** (или **Build → Build Bundle(s) / APK(s) → Build APK(s)**).
@@ -90,12 +96,12 @@ sdkmanager "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" 
 ```
 *(Если какой-либо пакет уже установлен через Android Studio, `sdkmanager` просто пропустит его.)*
 
-#### Шаг 4. Создайте файл `debug.keystore` из `debug.keystore.base64`
-В корне проекта выполните в PowerShell:
+#### Шаг 4. Создайте файл `debug.keystore` в корне проекта
+В корне проекта выполните в PowerShell (утилита `keytool` входит в состав установленного JDK):
 ```powershell
-[IO.File]::WriteAllBytes("$PWD\debug.keystore", [Convert]::FromBase64String((Get-Content -Raw "$PWD\debug.keystore.base64")))
+keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 ```
-*(Альтернатива в обычной командной строке `cmd.exe`: `certutil -decode debug.keystore.base64 debug.keystore`.)*
+*(Если на ПК уже есть стандартный ключ Android Studio, можно скопировать его: `Copy-Item "$env:USERPROFILE\.android\debug.keystore" "$PWD\debug.keystore"`. Если же в папке присутствует `debug.keystore.base64`, его можно декодировать командой `certutil -decode debug.keystore.base64 debug.keystore`.)*
 
 #### Шаг 5. Соберите Debug APK
 ```powershell
@@ -156,10 +162,14 @@ yes | sdkmanager --licenses
 sdkmanager "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
 ```
 
-#### Шаг 3. Декодируйте `debug.keystore` и соберите APK
+#### Шаг 3. Создайте `debug.keystore` и соберите APK
 Перейдите в корневую папку проекта и выполните:
 ```bash
-base64 -d debug.keystore.base64 > debug.keystore
+# Сгенерировать debug.keystore (если его ещё нет в корне проекта):
+keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+# Либо скопировать существующий ключ Android SDK (если он есть):
+# cp ~/.android/debug.keystore ./debug.keystore
 
 # Если в проекте есть ./gradlew:
 chmod +x ./gradlew
@@ -201,10 +211,14 @@ yes | sdkmanager --licenses
 sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
 ```
 
-#### Шаг 4. Декодируйте `debug.keystore` и соберите APK
+#### Шаг 4. Создайте `debug.keystore` и соберите APK
 В корневой папке проекта выполните:
 ```bash
-base64 -D -i debug.keystore.base64 -o debug.keystore
+# Сгенерировать debug.keystore (если его ещё нет в корне проекта):
+keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+# Либо скопировать существующий ключ Android SDK (если он есть):
+# cp ~/.android/debug.keystore ./debug.keystore
 
 # Если в проекте есть ./gradlew:
 chmod +x ./gradlew
@@ -323,7 +337,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 | Проблема | Причина и решение |
 |---|---|
-| **Ошибка сборки: `Keystore file '.../debug.keystore' not found`** | Перед первой локальной сборкой нужно декодировать `debug.keystore.base64` в `debug.keystore` (см. команды выше для Windows / Linux / macOS). |
+| **Ошибка сборки: `Keystore file '.../debug.keystore' not found`** | При экспорте проекта файл ключа подписи не включается в архив. Создайте его одной командой в корне проекта: `keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"` (или скопируйте `~/.android/debug.keystore`). |
 | **Ошибка сборки: `SDK location not found`** | Не заданы переменные среды `ANDROID_HOME` / `ANDROID_SDK_ROOT`. Укажите путь к папке Android SDK или откройте проект в Android Studio. |
 | **Ошибка сборки: `Unsupported class file major version` / версия Java** | Проверьте `java -version`. Для сборки требуется **JDK 17** или **JDK 21** (установите `JAVA_HOME` на нужную версию JDK). |
 | **«Приложение не установлено» / конфликт пакета** | На телефоне уже установлена версия приложения с другой цифровой подписью. Удалите предыдущую версию **«ЧЛХЛ»** и повторите установку APK. |
