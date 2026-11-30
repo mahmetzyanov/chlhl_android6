@@ -225,10 +225,23 @@ class LeagueRepository(
     suspend fun setUseDynamicColor(enabled: Boolean) = preferencesRepository.setUseDynamicColor(enabled)
     suspend fun setAutoSyncHourly(enabled: Boolean) = preferencesRepository.setAutoSyncHourly(enabled)
     suspend fun setSiteBaseUrl(url: String) = preferencesRepository.setSiteBaseUrl(url)
+    suspend fun setMatchNotificationsEnabled(enabled: Boolean) =
+        preferencesRepository.setMatchNotificationsEnabled(enabled)
+    suspend fun setNotificationLeadMinutes(minutes: Int) =
+        preferencesRepository.setNotificationLeadMinutes(minutes)
+    suspend fun setNotificationCheckIntervalMinutes(minutes: Int) =
+        preferencesRepository.setNotificationCheckIntervalMinutes(minutes)
+
+    suspend fun getFavoriteTeamIdsOnce(): Set<String> = dao.getFavoriteTeamIdsOnce().toSet()
+    suspend fun getAllMatchesOnce(): List<HockeyMatch> = dao.getAllMatchesOnce().map { it.toDomain() }
+    suspend fun getNotifiedMatchKeys(): Set<String> = preferencesRepository.getNotifiedMatchKeys()
+    suspend fun markMatchesNotified(newKeys: Set<String>, activeMatchIds: Set<String>) =
+        preferencesRepository.markMatchesNotified(newKeys, activeMatchIds)
 
     suspend fun clearCache() {
         dao.clearAll()
         preferencesRepository.setLastSyncMillis(0L)
+        preferencesRepository.clearNotifiedMatchKeys()
         _syncState.value = SyncState.Idle
     }
 

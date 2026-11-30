@@ -19,12 +19,24 @@ class ChlhlApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.matchNotificationHelper.ensureChannelCreated()
         appScope.launch {
             container.preferencesRepository.preferencesFlow
                 .map { it.autoSyncHourly }
                 .distinctUntilChanged()
                 .collect { enabled ->
                     container.syncScheduler.updateSchedule(enabled)
+                }
+        }
+        appScope.launch {
+            container.preferencesRepository.preferencesFlow
+                .map { it.matchNotificationsEnabled to it.notificationCheckIntervalMinutes }
+                .distinctUntilChanged()
+                .collect { (enabled, intervalMinutes) ->
+                    container.matchNotificationScheduler.updateSchedule(
+                        enabled = enabled,
+                        intervalMinutes = intervalMinutes
+                    )
                 }
         }
     }

@@ -49,6 +49,8 @@ class ChlhlSyncFlowTest {
         override fun observeFavoriteTeams(): Flow<List<FavoriteTeamEntity>> = favorites
         override fun observeFavoriteTeamIds(): Flow<List<String>> = favorites.map { list -> list.map { it.teamId } }
         override suspend fun isFavoriteTeam(teamId: String): Boolean = favorites.value.any { it.teamId == teamId }
+        override suspend fun getFavoriteTeamIdsOnce(): List<String> = favorites.value.map { it.teamId }
+        override suspend fun getAllMatchesOnce(): List<MatchEntity> = matches.value
         override suspend fun getTeamById(teamId: String): TeamEntity? = teams.value.firstOrNull { it.id == teamId }
         override suspend fun getStandingByTeamId(teamId: String): StandingEntity? = standings.value.firstOrNull { it.teamId == teamId }
 

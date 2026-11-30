@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -54,6 +55,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.notification.MatchNotificationHelper
 import com.example.ui.components.ChlhlTopAppBar
 import com.example.ui.navigation.FavoritesRoute
 import com.example.ui.navigation.LeagueRoute
@@ -78,11 +80,19 @@ import com.example.ui.theme.resolveDarkTheme
 import com.example.ui.viewmodel.ChlhlSyncViewModel
 import com.example.ui.viewmodel.LeagueSubTab
 import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class MainActivity : ComponentActivity() {
+
+    private val _pendingNotificationMatchId = MutableStateFlow<String?>(null)
+    private val pendingNotificationMatchId: StateFlow<String?> = _pendingNotificationMatchId.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        extractNotificationMatchId(intent)
 
         val app = application as ChlhlApplication
         val mainFactory = MainViewModel.Factory(app.container.leagueRepository)
@@ -92,6 +102,7 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = viewModel(factory = mainFactory)
             val syncViewModel: ChlhlSyncViewModel = viewModel(factory = syncFactory)
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val pendingMatchId by pendingNotificationMatchId.collectAsStateWithLifecycle()
             val isDarkTheme = resolveDarkTheme(uiState.preferences.themeMode)
 
             LaunchedEffect(isDarkTheme) {
@@ -114,11 +125,28 @@ class MainActivity : ComponentActivity() {
                 useDynamicColor = uiState.preferences.useDynamicColor
             ) {
                 ChlhlAppShell(
+                    app = app,
                     viewModel = viewModel,
                     syncViewModel = syncViewModel,
-                    isDarkTheme = isDarkTheme
+                    isDarkTheme = isDarkTheme,
+                    pendingNotificationMatchId = pendingMatchId,
+                    onConsumeNotificationMatchId = { _pendingNotificationMatchId.value = null }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractNotificationMatchId(intent)
+    }
+
+    private fun extractNotificationMatchId(intent: Intent?) {
+        val matchId = intent?.getStringExtra(MatchNotificationHelper.EXTRA_MATCH_ID)
+        if (!matchId.isNullOrBlank()) {
+            _pendingNotificationMatchId.value = matchId
+            intent.removeExtra(MatchNotificationHelper.EXTRA_MATCH_ID)
         }
     }
 }
@@ -133,9 +161,12 @@ private data class TopLevelDestination(
 
 @Composable
 private fun ChlhlAppShell(
+    app: ChlhlApplication,
     viewModel: MainViewModel,
     syncViewModel: ChlhlSyncViewModel,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    pendingNotificationMatchId: String?,
+    onConsumeNotificationMatchId: () -> Unit
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -151,6 +182,15 @@ private fun ChlhlAppShell(
                 message = message,
                 duration = SnackbarDuration.Short
             )
+        }
+    }
+
+    LaunchedEffect(pendingNotificationMatchId) {
+        if (!pendingNotificationMatchId.isNullOrBlank()) {
+            navController.navigate(MatchDetailRoute(pendingNotificationMatchId)) {
+                launchSingleTop = true
+            }
+            onConsumeNotificationMatchId()
         }
     }
 
@@ -397,7 +437,8 @@ private fun ChlhlAppShell(
                                     viewModel.selectLeagueSubTab(LeagueSubTab.STANDINGS)
                                     navigateTopLevel(LeagueRoute)
                                 },
-                                onBrowsePlayers = { navigateTopLevel(PlayersRoute) }
+                                onBrowsePlayers = { navigateTopLevel(PlayersRoute) },
+                                onOpenSettings = { navController.navigate(SettingsRoute) }
                             )
                         }
 
@@ -467,9 +508,40 @@ private fun ChlhlAppShell(
                                 themeMode = uiState.preferences.themeMode,
                                 useDynamicColor = uiState.preferences.useDynamicColor,
                                 syncState = syncUiState,
+                                matchNotificationsEnabled = uiState.preferences.matchNotificationsEnabled,
+                                notificationLeadMinutes = uiState.preferences.notificationLeadMinutes,
+                                notificationCheckIntervalMinutes = uiState.preferences.notificationCheckIntervalMinutes,
+                                favoriteTeamsCount = uiState.favoriteTeamIds.size,
                                 onBackClick = { navController.popBackStack() },
                                 onThemeModeChange = viewModel::setThemeMode,
                                 onUseDynamicColorChange = viewModel::setUseDynamicColor,
+                                onMatchNotificationsEnabledChange = { enabled ->
+                                    viewModel.setMatchNotificationsEnabled(enabled)
+                                    if (enabled) {
+                                        app.container.matchNotificationScheduler.runImmediateCheck()
+                                        viewModel.notifyUserMessage("Уведомления о матчах любимых команд включены")
+                                    } else {
+                                        viewModel.notifyUserMessage("Уведомления о матчах отключены")
+                                    }
+                                },
+                                onNotificationLeadMinutesChange = viewModel::setNotificationLeadMinutes,
+                                onNotificationCheckIntervalChange = viewModel::setNotificationCheckIntervalMinutes,
+                                onCheckNotificationsNow = {
+                                    app.container.matchNotificationScheduler.runImmediateCheck()
+                                    viewModel.notifyUserMessage("Проверка предстоящих матчей запущена")
+                                },
+                                onSendTestNotification = {
+                                    val sent = app.container.matchNotificationHelper.showTestNotification(
+                                        nextFavoriteMatch = uiState.favoriteUpcomingMatches.firstOrNull()
+                                    )
+                                    viewModel.notifyUserMessage(
+                                        if (sent) {
+                                            "Тестовое уведомление отправлено"
+                                        } else {
+                                            "Не удалось отправить уведомление — проверьте разрешение"
+                                        }
+                                    )
+                                },
                                 onAutoSyncChange = syncViewModel::setAutoSyncHourly,
                                 onSiteUrlSave = syncViewModel::setSiteBaseUrl,
                                 onSyncAll = syncViewModel::syncAll,

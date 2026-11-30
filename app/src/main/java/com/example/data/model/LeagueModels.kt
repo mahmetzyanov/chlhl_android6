@@ -216,7 +216,10 @@ data class UserPreferences(
     val useDynamicColor: Boolean = false,
     val autoSyncHourly: Boolean = true,
     val lastSyncMillis: Long = 0L,
-    val siteBaseUrl: String = "https://www.chlhl.ru"
+    val siteBaseUrl: String = "https://www.chlhl.ru",
+    val matchNotificationsEnabled: Boolean = false,
+    val notificationLeadMinutes: Int = 120,
+    val notificationCheckIntervalMinutes: Int = 30
 )
 
 sealed interface SyncState {

@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudOff
@@ -78,21 +80,11 @@ import com.example.data.model.PlayerPosition
 import com.example.data.model.SyncState
 import com.example.data.repository.CachePolicy
 import com.example.ui.theme.LocalChlhlColors
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import com.example.ui.theme.TabularStatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChlhlPullToRefreshContainer(
+fun ChlhlPullToRefreshBox(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     testTag: String,
@@ -105,13 +97,13 @@ fun ChlhlPullToRefreshContainer(
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onRefresh()
+            if (!isRefreshing) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onRefresh()
+            }
         },
         state = state,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag(testTag),
+        modifier = modifier.testTag(testTag),
         indicator = {
             PullToRefreshDefaults.Indicator(
                 state = state,
@@ -125,72 +117,17 @@ fun ChlhlPullToRefreshContainer(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChlhlPullToRefreshContainer(
-    isRefreshing: Boolean,
-    onRefresh: () -> Unit,
-    testTag: String,
+fun ScrollableEmptyContainer(
     modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopCenter,
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
 ) {
-    val state = rememberPullToRefreshState()
-    val haptic = LocalHapticFeedback.current
-
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onRefresh()
-        },
-        state = state,
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .testTag(testTag),
-        indicator = {
-            PullToRefreshDefaults.Indicator(
-                state = state,
-                isRefreshing = isRefreshing,
-                modifier = Modifier.align(Alignment.TopCenter),
-                containerColor = MaterialTheme.colorScheme.surface,
-                color = MaterialTheme.colorScheme.primary
-            )
-        },
-        content = content
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ChlhlPullToRefreshContainer(
-    isRefreshing: Boolean,
-    onRefresh: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier,
-    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
-) {
-    val state = rememberPullToRefreshState()
-    val haptic = LocalHapticFeedback.current
-
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onRefresh()
-        },
-        state = state,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag(testTag),
-        indicator = {
-            PullToRefreshDefaults.Indicator(
-                state = state,
-                isRefreshing = isRefreshing,
-                modifier = Modifier.align(Alignment.TopCenter),
-                containerColor = MaterialTheme.colorScheme.surface,
-                color = MaterialTheme.colorScheme.primary
-            )
-        },
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = contentAlignment,
         content = content
     )
 }

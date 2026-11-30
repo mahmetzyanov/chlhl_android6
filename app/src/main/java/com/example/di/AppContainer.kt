@@ -7,6 +7,8 @@ import com.example.data.remote.ChlhlHtmlParser
 import com.example.data.remote.ChlhlJsoupService
 import com.example.data.remote.ChlhlScraperService
 import com.example.data.repository.LeagueRepository
+import com.example.notification.MatchNotificationHelper
+import com.example.worker.MatchNotificationScheduler
 import com.example.worker.SyncScheduler
 
 class AppContainer(context: Context) {
@@ -24,4 +26,6 @@ class AppContainer(context: Context) {
         )
     }
     val syncScheduler: SyncScheduler by lazy { SyncScheduler(appContext) }
+    val matchNotificationHelper: MatchNotificationHelper by lazy { MatchNotificationHelper(appContext) }
+    val matchNotificationScheduler: MatchNotificationScheduler by lazy { MatchNotificationScheduler(appContext) }
 }

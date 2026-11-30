@@ -7,7 +7,7 @@ import com.example.ChlhlApplication
 
 /**
  * Фоновый синхронизатор данных ЧЛХЛ раз в час.
- * Молча обновляет кэш Room без отправки push-уведомлений.
+ * Обновляет кэш Room и при включённых уведомлениях запускает проверку ближайших матчей любимых команд.
  */
 class HourlySyncWorker(
     appContext: Context,
@@ -22,6 +22,9 @@ class HourlySyncWorker(
             return Result.success()
         }
         val refreshed = repository.refreshAll(force = true)
+        if (refreshed && prefs.matchNotificationsEnabled) {
+            app.container.matchNotificationScheduler.runImmediateCheck()
+        }
         return if (refreshed) Result.success() else Result.retry()
     }
 }

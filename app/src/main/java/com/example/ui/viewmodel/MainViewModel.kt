@@ -16,9 +16,12 @@ import com.example.data.model.Team
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
 import com.example.data.repository.LeagueRepository
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -102,7 +105,8 @@ data class MainUiState(
     val favoriteTeamRecords: List<FavoriteTeam> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val syncState: SyncState = SyncState.Idle,
-    val filters: FilterState = FilterState()
+    val filters: FilterState = FilterState(),
+    val isDetailRefreshing: Boolean = false
 ) {
     val isRefreshing: Boolean get() = syncState is SyncState.Syncing
     val hasAnyData: Boolean get() = matches.isNotEmpty() || standings.isNotEmpty() || players.isNotEmpty() || teams.isNotEmpty()
@@ -384,6 +388,10 @@ class MainViewModel(
 ) : ViewModel() {
 
     private val filterState = MutableStateFlow(FilterState())
+    private val detailRefreshing = MutableStateFlow(false)
+
+    private val _refreshEvents = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val refreshEvents: SharedFlow<String> = _refreshEvents.asSharedFlow()
 
     private val coreSnapshot = combine(
         repository.divisions,
@@ -401,13 +409,17 @@ class MainViewModel(
         )
     }
 
+    private val uiControls = combine(filterState, detailRefreshing) { filters, isDetailBusy ->
+        filters to isDetailBusy
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         coreSnapshot,
         repository.favoriteTeams,
         repository.userPreferences,
         repository.syncState,
-        filterState
-    ) { core, favTeams, prefs, sync, filters ->
+        uiControls
+    ) { core, favTeams, prefs, sync, (filters, isDetailBusy) ->
         val syncedPrefs = prefs.copy(favoriteTeamIds = favTeams.map { it.teamId }.toSet())
         MainUiState(
             divisions = core.divisions,
@@ -418,7 +430,8 @@ class MainViewModel(
             favoriteTeamRecords = favTeams,
             preferences = syncedPrefs,
             syncState = sync,
-            filters = filters
+            filters = filters,
+            isDetailRefreshing = isDetailBusy
         )
     }.stateIn(
         scope = viewModelScope,
@@ -434,19 +447,55 @@ class MainViewModel(
 
     fun refreshNow() {
         viewModelScope.launch {
-            repository.refreshAll(force = true)
+            val ok = repository.refreshAll(force = true)
+            if (ok) {
+                _refreshEvents.tryEmit("Данные ЧЛХЛ обновлены")
+            }
+        }
+    }
+
+    fun refreshStandings() {
+        viewModelScope.launch {
+            repository.syncStandingsOnly().onSuccess { count ->
+                val message = if (count > 0) {
+                    "Турнирная таблица обновлена ($count команд)"
+                } else {
+                    "Турнирная таблица обновлена"
+                }
+                _refreshEvents.tryEmit(message)
+            }
         }
     }
 
     fun refreshMatchDetail(match: HockeyMatch) {
         viewModelScope.launch {
-            repository.refreshMatchDetail(match)
+            detailRefreshing.value = true
+            try {
+                repository.refreshMatchDetail(match).fold(
+                    onSuccess = { _refreshEvents.tryEmit("Протокол матча обновлён") },
+                    onFailure = { err ->
+                        _refreshEvents.tryEmit(err.message ?: "Не удалось обновить протокол матча")
+                    }
+                )
+            } finally {
+                detailRefreshing.value = false
+            }
         }
     }
 
     fun refreshPlayerDetail(player: Player) {
         viewModelScope.launch {
-            repository.refreshPlayerDetail(player)
+            detailRefreshing.value = true
+            try {
+                repository.refreshPlayerDetail(player).fold(
+                    onSuccess = { _refreshEvents.tryEmit("Профиль игрока обновлён") },
+                    onFailure = { err ->
+                        _refreshEvents.tryEmit(err.message ?: "Не удалось обновить профиль игрока")
+                    }
+                )
+            } finally {
+                detailRefreshing.value = false
+            }
         }
     }
 
@@ -588,6 +637,22 @@ class MainViewModel(
 
     fun setSiteBaseUrl(url: String) {
         viewModelScope.launch { repository.setSiteBaseUrl(url) }
+    }
+
+    fun setMatchNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setMatchNotificationsEnabled(enabled) }
+    }
+
+    fun setNotificationLeadMinutes(minutes: Int) {
+        viewModelScope.launch { repository.setNotificationLeadMinutes(minutes) }
+    }
+
+    fun setNotificationCheckIntervalMinutes(minutes: Int) {
+        viewModelScope.launch { repository.setNotificationCheckIntervalMinutes(minutes) }
+    }
+
+    fun notifyUserMessage(message: String) {
+        _refreshEvents.tryEmit(message)
     }
 
     fun clearCache() {

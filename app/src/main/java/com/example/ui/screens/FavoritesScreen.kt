@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Button
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.HockeyMatch
 import com.example.data.model.StandingRow
 import com.example.data.model.Team
+import com.example.notification.UpcomingMatchFilter
 import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.SyncErrorBanner
 import com.example.ui.components.TeamLogoBadge
@@ -66,6 +69,7 @@ fun FavoritesScreen(
     onToggleFavoritePlayer: (String) -> Unit,
     onBrowseLeague: () -> Unit,
     onBrowsePlayers: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val extended = LocalChlhlColors.current
@@ -154,6 +158,76 @@ fun FavoritesScreen(
                 }
             } else {
                 if (state.favoriteTeams.isNotEmpty()) {
+                    item(key = "fav_notifications_banner") {
+                        val notifEnabled = state.preferences.matchNotificationsEnabled
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .testTag("favorites_notifications_banner"),
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (notifEnabled) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            border = BorderStroke(1.dp, extended.cardBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (notifEnabled) {
+                                        Icons.Filled.NotificationsActive
+                                    } else {
+                                        Icons.Outlined.NotificationsNone
+                                    },
+                                    contentDescription = null,
+                                    tint = if (notifEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (notifEnabled) {
+                                            "Push-напоминания включены"
+                                        } else {
+                                            "Push-напоминания о матчах выключены"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (notifEnabled) {
+                                            "За ${UpcomingMatchFilter.formatLeadTimeRu(state.preferences.notificationLeadMinutes)} до старта · проверка каждые ${UpcomingMatchFilter.formatLeadTimeRu(state.preferences.notificationCheckIntervalMinutes)}"
+                                        } else {
+                                            "Включите уведомления, чтобы не пропустить игры любимых команд"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("favorites_notifications_settings_btn")
+                                ) {
+                                    Text(if (notifEnabled) "Настроить" else "Включить")
+                                }
+                            }
+                        }
+                    }
+
                     item(key = "fav_teams_header") {
                         Row(
                             modifier = Modifier

@@ -27,4 +27,13 @@
     <string name="pull_to_refresh_hint">Потяните вниз для обновления</string>
     <string name="sync_completed_message">Данные ЧЛХЛ обновлены</string>
     <string name="sync_standings_completed_message">Турнирная таблица обновлена</string>
+    <string name="notification_channel_matches_name">Матчи любимых команд</string>
+    <string name="notification_channel_matches_desc">Напоминания о предстоящих матчах выбранных вами команд ЧЛХЛ</string>
+    <string name="notifications_section_title">Уведомления о матчах</string>
+    <string name="notifications_enable_title">Напоминания о матчах любимых команд</string>
+    <string name="notifications_enable_desc">Периодическая проверка расписания через WorkManager и push-уведомление перед вбрасыванием.</string>
+    <string name="notifications_permission_denied">Разрешение на уведомления отключено. Включите его в системных настройках, чтобы получать напоминания.</string>
+    <string name="notifications_open_system_settings">Настройки уведомлений</string>
+    <string name="notifications_check_now">Проверить сейчас</string>
+    <string name="notifications_test_send">Тестовое уведомление</string>
 </resources>

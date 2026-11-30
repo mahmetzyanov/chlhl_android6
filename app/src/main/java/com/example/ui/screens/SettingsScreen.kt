@@ -1,12 +1,21 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,12 +32,17 @@ import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,9 +52,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,11 +67,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import com.example.data.model.ThemeMode
 import com.example.data.repository.CachePolicy
+import com.example.notification.UpcomingMatchFilter
 import com.example.ui.components.DetailTopAppBar
 import com.example.ui.components.openExternalUrl
 import com.example.ui.theme.ArenaDarkBackground
@@ -65,14 +90,24 @@ import com.example.ui.theme.LocalChlhlColors
 import com.example.ui.viewmodel.ChlhlSyncUiState
 import com.example.ui.viewmodel.DataLoadStatus
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     themeMode: ThemeMode,
     useDynamicColor: Boolean,
     syncState: ChlhlSyncUiState,
+    matchNotificationsEnabled: Boolean = false,
+    notificationLeadMinutes: Int = 120,
+    notificationCheckIntervalMinutes: Int = 30,
+    favoriteTeamsCount: Int = 0,
     onBackClick: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onUseDynamicColorChange: (Boolean) -> Unit,
+    onMatchNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onNotificationLeadMinutesChange: (Int) -> Unit = {},
+    onNotificationCheckIntervalChange: (Int) -> Unit = {},
+    onCheckNotificationsNow: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
     onAutoSyncChange: (Boolean) -> Unit,
     onSiteUrlSave: (String) -> Unit,
     onSyncAll: () -> Unit,
@@ -83,11 +118,56 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val extended = LocalChlhlColors.current
     var siteUrlDraft by rememberSaveable(syncState.siteBaseUrl) {
         mutableStateOf(syncState.siteBaseUrl)
     }
     var cacheClearedNote by rememberSaveable { mutableStateOf(false) }
+    var permissionDeniedWarning by rememberSaveable { mutableStateOf(false) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(checkNotificationPermission(context))
+    }
+    var pendingActionAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = checkNotificationPermission(context)
+                if (hasNotificationPermission) {
+                    permissionDeniedWarning = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (hasNotificationPermission) {
+            permissionDeniedWarning = false
+            pendingActionAfterPermission?.invoke()
+        } else {
+            permissionDeniedWarning = true
+        }
+        pendingActionAfterPermission = null
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (checkNotificationPermission(context)) {
+            hasNotificationPermission = true
+            permissionDeniedWarning = false
+            action()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pendingActionAfterPermission = action
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            permissionDeniedWarning = true
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -195,6 +275,220 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "notifications_card") {
+                val leadOptions = listOf(30, 60, 120, 360, 1440)
+                val intervalOptions = listOf(15, 30, 60)
+
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, extended.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (matchNotificationsEnabled) {
+                                    Icons.Outlined.NotificationsActive
+                                } else {
+                                    Icons.Outlined.NotificationsOff
+                                },
+                                contentDescription = null,
+                                tint = if (matchNotificationsEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.notifications_section_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.notifications_enable_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = stringResource(R.string.notifications_enable_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = matchNotificationsEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    if (wantEnabled) {
+                                        runWithNotificationPermission {
+                                            onMatchNotificationsEnabledChange(true)
+                                        }
+                                    } else {
+                                        onMatchNotificationsEnabledChange(false)
+                                    }
+                                },
+                                modifier = Modifier.testTag("match_notifications_switch")
+                            )
+                        }
+
+                        if (permissionDeniedWarning || (matchNotificationsEnabled && !hasNotificationPermission)) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.notifications_permission_denied),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    TextButton(
+                                        onClick = { openAppNotificationSettings(context) },
+                                        modifier = Modifier.testTag("open_notification_settings_btn")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.notifications_open_system_settings),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = if (favoriteTeamsCount > 0) {
+                                "Отслеживается любимых команд: $favoriteTeamsCount"
+                            } else {
+                                "Пока не выбраны любимые команды — отметьте их сердечком в разделе «Лига» или «Команды»."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (favoriteTeamsCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+
+                        HorizontalDivider(color = extended.cardBorder)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Напоминать до начала матча",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                leadOptions.forEach { minutes ->
+                                    FilterChip(
+                                        selected = notificationLeadMinutes == minutes,
+                                        onClick = { onNotificationLeadMinutesChange(minutes) },
+                                        enabled = matchNotificationsEnabled,
+                                        label = { Text(UpcomingMatchFilter.formatLeadTimeRu(minutes)) },
+                                        modifier = Modifier.testTag("notification_lead_$minutes")
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Период проверки расписания (WorkManager)",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                intervalOptions.forEach { minutes ->
+                                    FilterChip(
+                                        selected = notificationCheckIntervalMinutes == minutes,
+                                        onClick = { onNotificationCheckIntervalChange(minutes) },
+                                        enabled = matchNotificationsEnabled,
+                                        label = { Text("Каждые ${UpcomingMatchFilter.formatLeadTimeRu(minutes)}") },
+                                        modifier = Modifier.testTag("notification_interval_$minutes")
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    runWithNotificationPermission {
+                                        onCheckNotificationsNow()
+                                    }
+                                },
+                                enabled = matchNotificationsEnabled,
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("notifications_check_now_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Schedule,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.notifications_check_now),
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runWithNotificationPermission {
+                                        onSendTestNotification()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("notifications_test_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Send,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Тест",
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "sync_card") {
                 Card(
                     shape = MaterialTheme.shapes.medium,
@@ -222,7 +516,7 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "Тихая фоновая синхронизация через WorkManager при наличии сети (без push-уведомлений).",
+                                    text = "Фоновая синхронизация расписания и таблиц через WorkManager при наличии сети.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -513,4 +807,29 @@ private fun ThemeModePreviewCard(
             )
         }
     }
+}
+
+private fun checkNotificationPermission(context: Context): Boolean {
+    val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+    return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.fromParts("package", context.packageName, null)
+        }
+    }
+    runCatching { context.startActivity(intent) }
 }

@@ -43,6 +43,12 @@ interface ChlhlDao {
     @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE teamId = :teamId)")
     suspend fun isFavoriteTeam(teamId: String): Boolean
 
+    @Query("SELECT teamId FROM favorites")
+    suspend fun getFavoriteTeamIdsOnce(): List<String>
+
+    @Query("SELECT * FROM matches ORDER BY startEpochMillis ASC")
+    suspend fun getAllMatchesOnce(): List<MatchEntity>
+
     @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
     suspend fun getTeamById(teamId: String): TeamEntity?
 
