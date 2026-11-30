@@ -138,6 +138,16 @@ data class MainUiState(
             .entries
             .map { it.key to it.value.size }
 
+    val matchCountsByDateForTab: Map<String, Int>
+        get() = tabScopedMatches
+            .groupingBy { it.dateLabel }
+            .eachCount()
+
+    val matchCountsByDateAll: Map<String, Int>
+        get() = matches
+            .groupingBy { it.dateLabel }
+            .eachCount()
+
     val filteredMatches: List<HockeyMatch>
         get() {
             val query = filters.matchSearchQuery.trim().lowercase()

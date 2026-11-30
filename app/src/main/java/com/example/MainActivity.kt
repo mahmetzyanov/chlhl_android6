@@ -7,6 +7,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -57,6 +69,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.notification.MatchNotificationHelper
 import com.example.ui.components.ChlhlTopAppBar
+import com.example.ui.navigation.ChlhlNavTransitions
 import com.example.ui.navigation.FavoritesRoute
 import com.example.ui.navigation.LeagueRoute
 import com.example.ui.navigation.MatchDetailRoute
@@ -262,19 +275,32 @@ private fun ChlhlAppShell(
         val useNavigationRail = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (useNavigationRail && isTopLevel) {
+            AnimatedVisibility(
+                visible = useNavigationRail && isTopLevel,
+                enter = expandHorizontally(animationSpec = tween(220)) + fadeIn(animationSpec = tween(200)),
+                exit = shrinkHorizontally(animationSpec = tween(180)) + fadeOut(animationSpec = tween(160))
+            ) {
                 NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     topDestinations.forEach { item ->
                         val selected = currentDestination?.hasRoute(item.route::class) == true
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.1f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "rail_icon_scale_${item.testTag}"
+                        )
                         NavigationRailItem(
                             selected = selected,
                             onClick = { navigateTopLevel(item.route) },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                    contentDescription = stringResource(item.labelRes)
+                                    contentDescription = stringResource(item.labelRes),
+                                    modifier = Modifier.scale(iconScale)
                                 )
                             },
                             label = {
@@ -292,10 +318,14 @@ private fun ChlhlAppShell(
 
             Scaffold(
                 modifier = Modifier.weight(1f),
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = if (isTopLevel) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
-                    if (isTopLevel) {
+                    AnimatedVisibility(
+                        visible = isTopLevel,
+                        enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(160))
+                    ) {
                         ChlhlTopAppBar(
                             title = topBarTitle,
                             lastSyncMillis = uiState.preferences.lastSyncMillis,
@@ -308,19 +338,32 @@ private fun ChlhlAppShell(
                     }
                 },
                 bottomBar = {
-                    if (!useNavigationRail && isTopLevel) {
+                    AnimatedVisibility(
+                        visible = !useNavigationRail && isTopLevel,
+                        enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(160))
+                    ) {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface
                         ) {
                             topDestinations.forEach { item ->
                                 val selected = currentDestination?.hasRoute(item.route::class) == true
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.1f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    label = "bar_icon_scale_${item.testTag}"
+                                )
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { navigateTopLevel(item.route) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes)
+                                            contentDescription = stringResource(item.labelRes),
+                                            modifier = Modifier.scale(iconScale)
                                         )
                                     },
                                     label = {
@@ -340,11 +383,15 @@ private fun ChlhlAppShell(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(if (isTopLevel) innerPadding else androidx.compose.foundation.layout.PaddingValues(0.dp))
+                        .padding(innerPadding)
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = MatchesRoute
+                        startDestination = MatchesRoute,
+                        enterTransition = { ChlhlNavTransitions.enterTransition(this) },
+                        exitTransition = { ChlhlNavTransitions.exitTransition(this) },
+                        popEnterTransition = { ChlhlNavTransitions.popEnterTransition(this) },
+                        popExitTransition = { ChlhlNavTransitions.popExitTransition(this) }
                     ) {
                         composable<MatchesRoute> {
                             MatchesScreen(

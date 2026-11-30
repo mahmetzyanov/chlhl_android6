@@ -58,6 +58,7 @@ import com.example.data.model.HockeyMatch
 import com.example.data.model.MatchStatus
 import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
+import com.example.ui.components.MatchCalendarWidget
 import com.example.ui.components.MatchStatusChip
 import com.example.ui.components.ShimmerListSkeleton
 import com.example.ui.components.SyncErrorBanner
@@ -177,14 +178,14 @@ fun MatchesScreen(
                 }
             }
 
-            if (state.availableDatesForTab.size > 1) {
-                item(key = "date_calendar_strip") {
-                    DateCalendarStrip(
-                        dates = state.availableDatesForTab,
-                        selectedDateLabel = state.filters.selectedDateLabel,
-                        onSelectDate = onSelectDate
-                    )
-                }
+            item(key = "match_calendar_widget") {
+                MatchCalendarWidget(
+                    availableDatesForTab = state.availableDatesForTab,
+                    matchCountsByDateForTab = state.matchCountsByDateForTab,
+                    matchCountsByDateAll = state.matchCountsByDateAll,
+                    selectedDateLabel = state.filters.selectedDateLabel,
+                    onSelectDate = onSelectDate
+                )
             }
 
             if (state.divisions.isNotEmpty() || state.availableArenas.isNotEmpty() || state.preferences.favoriteTeamIds.isNotEmpty()) {
@@ -282,16 +283,25 @@ fun MatchesScreen(
 
                 groupedMatches.isEmpty() -> {
                     item(key = "empty_filtered") {
+                        val selectedDate = state.filters.selectedDateLabel
+                        val otherTabCount = selectedDate?.let { state.matchCountsByDateAll[it] ?: 0 } ?: 0
                         EmptyDataCard(
-                            title = when (state.filters.selectedMatchTab) {
-                                MatchTab.UPCOMING -> "Предстоящих матчей не найдено"
-                                MatchTab.LIVE -> "Сейчас активных матчей нет"
-                                MatchTab.PAST -> "Завершённых матчей по фильтру нет"
-                            },
-                            description = if (hasActiveFilter) {
-                                "Попробуйте сбросить фильтры по дате, дивизиону, арене или поисковому запросу."
+                            title = if (selectedDate != null) {
+                                "На $selectedDate матчей нет"
                             } else {
-                                "Обновите данные, чтобы проверить актуальное расписание на ${state.preferences.siteBaseUrl}."
+                                when (state.filters.selectedMatchTab) {
+                                    MatchTab.UPCOMING -> "Предстоящих матчей не найдено"
+                                    MatchTab.LIVE -> "Сейчас активных матчей нет"
+                                    MatchTab.PAST -> "Завершённых матчей по фильтру нет"
+                                }
+                            },
+                            description = when {
+                                selectedDate != null && otherTabCount > 0 ->
+                                    "В текущем разделе матчей на $selectedDate нет, но на эту дату найдено игр в другом статусе ($otherTabCount). Переключите вкладку сверху или выберите другую дату в календаре."
+                                hasActiveFilter ->
+                                    "Попробуйте выбрать другую дату в календаре или сбросить фильтры по дивизиону, арене и поисковому запросу."
+                                else ->
+                                    "Обновите данные, чтобы проверить актуальное расписание на ${state.preferences.siteBaseUrl}."
                             },
                             siteBaseUrl = state.preferences.siteBaseUrl,
                             isRefreshing = state.isRefreshing,
@@ -319,85 +329,6 @@ fun MatchesScreen(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DateCalendarStrip(
-    dates: List<Pair<String, Int>>,
-    selectedDateLabel: String?,
-    onSelectDate: (String?) -> Unit
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.testTag("match_date_strip")
-    ) {
-        item(key = "all_dates") {
-            DatePill(
-                label = "Все даты",
-                count = dates.sumOf { it.second },
-                selected = selectedDateLabel == null,
-                onClick = { onSelectDate(null) }
-            )
-        }
-        items(dates, key = { it.first }) { (dateLabel, count) ->
-            val shortDate = dateLabel.split(".").take(2).joinToString(".")
-            DatePill(
-                label = shortDate,
-                count = count,
-                selected = selectedDateLabel == dateLabel,
-                onClick = { onSelectDate(if (selectedDateLabel == dateLabel) null else dateLabel) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun DatePill(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val extended = LocalChlhlColors.current
-    Surface(
-        modifier = Modifier
-            .height(48.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else extended.cardBorder
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = label,
-                style = TabularTimeStyle.copy(fontSize = 13.sp),
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            )
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                }
-            ) {
-                Text(
-                    text = count.toString(),
-                    style = TabularStatStyle.copy(fontSize = 11.sp),
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                )
             }
         }
     }
