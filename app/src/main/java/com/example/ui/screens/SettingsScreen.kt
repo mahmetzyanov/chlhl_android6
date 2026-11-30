@@ -97,6 +97,7 @@ fun SettingsScreen(
     useDynamicColor: Boolean,
     syncState: ChlhlSyncUiState,
     matchNotificationsEnabled: Boolean = false,
+    finishedMatchNotificationsEnabled: Boolean = false,
     notificationLeadMinutes: Int = 120,
     notificationCheckIntervalMinutes: Int = 30,
     favoriteTeamsCount: Int = 0,
@@ -104,6 +105,7 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onUseDynamicColorChange: (Boolean) -> Unit,
     onMatchNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onFinishedMatchNotificationsEnabledChange: (Boolean) -> Unit = {},
     onNotificationLeadMinutesChange: (Int) -> Unit = {},
     onNotificationCheckIntervalChange: (Int) -> Unit = {},
     onCheckNotificationsNow: () -> Unit = {},
@@ -278,6 +280,7 @@ fun SettingsScreen(
             item(key = "notifications_card") {
                 val leadOptions = listOf(30, 60, 120, 360, 1440)
                 val intervalOptions = listOf(15, 30, 60)
+                val anyNotificationsEnabled = matchNotificationsEnabled || finishedMatchNotificationsEnabled
 
                 Card(
                     shape = MaterialTheme.shapes.medium,
@@ -295,13 +298,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = if (matchNotificationsEnabled) {
+                                imageVector = if (anyNotificationsEnabled) {
                                     Icons.Outlined.NotificationsActive
                                 } else {
                                     Icons.Outlined.NotificationsOff
                                 },
                                 contentDescription = null,
-                                tint = if (matchNotificationsEnabled) {
+                                tint = if (anyNotificationsEnabled) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -346,7 +349,39 @@ fun SettingsScreen(
                             )
                         }
 
-                        if (permissionDeniedWarning || (matchNotificationsEnabled && !hasNotificationPermission)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.notifications_finished_enable_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = stringResource(R.string.notifications_finished_enable_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = finishedMatchNotificationsEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    if (wantEnabled) {
+                                        runWithNotificationPermission {
+                                            onFinishedMatchNotificationsEnabledChange(true)
+                                        }
+                                    } else {
+                                        onFinishedMatchNotificationsEnabledChange(false)
+                                    }
+                                },
+                                modifier = Modifier.testTag("finished_match_notifications_switch")
+                            )
+                        }
+
+                        if (permissionDeniedWarning || (anyNotificationsEnabled && !hasNotificationPermission)) {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.errorContainer,
@@ -414,7 +449,7 @@ fun SettingsScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Период проверки расписания (WorkManager)",
+                                text = "Период проверки расписания и итогов (WorkManager)",
                                 style = MaterialTheme.typography.labelLarge
                             )
                             FlowRow(
@@ -425,7 +460,7 @@ fun SettingsScreen(
                                     FilterChip(
                                         selected = notificationCheckIntervalMinutes == minutes,
                                         onClick = { onNotificationCheckIntervalChange(minutes) },
-                                        enabled = matchNotificationsEnabled,
+                                        enabled = anyNotificationsEnabled,
                                         label = { Text("Каждые ${UpcomingMatchFilter.formatLeadTimeRu(minutes)}") },
                                         modifier = Modifier.testTag("notification_interval_$minutes")
                                     )
@@ -443,7 +478,7 @@ fun SettingsScreen(
                                         onCheckNotificationsNow()
                                     }
                                 },
-                                enabled = matchNotificationsEnabled,
+                                enabled = anyNotificationsEnabled,
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)

@@ -71,4 +71,100 @@ object UpcomingMatchFilter {
             }
         }
     }
+
+    /**
+     * Ключ дедупликации для завершённого матча: включает идентификатор и итоговый счёт,
+     * чтобы не дублировать уведомление, но корректно реагировать при исправлении счёта.
+     */
+    fun finishedNotificationKey(match: HockeyMatch): String =
+        "${match.id}@${match.homeScore ?: -1}:${match.awayScore ?: -1}"
+
+    /**
+     * Проверяет, есть ли у избранных команд матч в статусе LIVE или стартовавший недавно,
+     * который мог только что завершиться (повод принудительно обновить расписание в воркере).
+     */
+    fun hasPotentiallyFinishingFavoriteMatch(
+        matches: List<HockeyMatch>,
+        favoriteTeamIds: Set<String>,
+        nowMillis: Long
+    ): Boolean {
+        if (favoriteTeamIds.isEmpty() || matches.isEmpty()) return false
+        return matches.any { match ->
+            val isFavorite = match.homeTeamId in favoriteTeamIds || match.awayTeamId in favoriteTeamIds
+            if (!isFavorite) return@any false
+            when (match.status) {
+                MatchStatus.LIVE -> true
+                MatchStatus.UPCOMING -> {
+                    val elapsed = nowMillis - match.startEpochMillis
+                    elapsed in 0L..ACTIVE_GAME_CHECK_WINDOW_MILLIS
+                }
+                else -> false
+            }
+        }
+    }
+
+    /**
+     * Отбирает только что завершившиеся матчи избранных команд с известным итоговым счётом.
+     * Защищает от повторных уведомлений и спама историческими результатами за прошлые дни.
+     */
+    fun selectFinishedMatchesToNotify(
+        previousMatches: List<HockeyMatch>,
+        currentMatches: List<HockeyMatch>,
+        favoriteTeamIds: Set<String>,
+        alreadyNotifiedFinishedKeys: Set<String>,
+        baselineMillis: Long,
+        nowMillis: Long
+    ): List<HockeyMatch> {
+        if (favoriteTeamIds.isEmpty() || currentMatches.isEmpty()) return emptyList()
+
+        val previousStatusById = previousMatches.associate { it.id to it.status }
+        val recencyCutoff = nowMillis - RECENT_FINISHED_WINDOW_MILLIS
+        val baselineCutoff = if (baselineMillis > 0L) {
+            baselineMillis - BASELINE_GAME_DURATION_GRACE_MILLIS
+        } else {
+            0L
+        }
+
+        return currentMatches
+            .asSequence()
+            .filter { match ->
+                match.status == MatchStatus.FINISHED &&
+                    match.homeScore != null &&
+                    match.awayScore != null
+            }
+            .filter { match ->
+                match.homeTeamId in favoriteTeamIds || match.awayTeamId in favoriteTeamIds
+            }
+            .filter { match -> finishedNotificationKey(match) !in alreadyNotifiedFinishedKeys }
+            .filter { match ->
+                val prevStatus = previousStatusById[match.id]
+                val justTransitionedToFinished = prevStatus != null && prevStatus != MatchStatus.FINISHED
+                val isRecentlyFinished = match.startEpochMillis >= recencyCutoff &&
+                    match.startEpochMillis <= nowMillis &&
+                    match.startEpochMillis >= baselineCutoff
+                justTransitionedToFinished || isRecentlyFinished
+            }
+            .sortedBy { it.startEpochMillis }
+            .toList()
+    }
+
+    fun formatFinishedMatchHeadline(match: HockeyMatch, favoriteTeamIds: Set<String>): String {
+        val homeScore = match.homeScore ?: 0
+        val awayScore = match.awayScore ?: 0
+        val scoreText = "${match.homeTeamName} $homeScore:$awayScore ${match.awayTeamName}"
+        val homeFav = match.homeTeamId in favoriteTeamIds
+        val awayFav = match.awayTeamId in favoriteTeamIds
+
+        return when {
+            homeFav && awayFav -> "Матч завершён: $scoreText"
+            homeScore == awayScore -> "Ничья: $scoreText"
+            homeFav && homeScore > awayScore -> "Победа ${match.homeTeamName}! $scoreText"
+            awayFav && awayScore > homeScore -> "Победа ${match.awayTeamName}! $scoreText"
+            else -> "Матч завершён: $scoreText"
+        }
+    }
+
+    private const val RECENT_FINISHED_WINDOW_MILLIS = 6L * 60L * 60L * 1000L
+    private const val BASELINE_GAME_DURATION_GRACE_MILLIS = 4L * 60L * 60L * 1000L
+    private const val ACTIVE_GAME_CHECK_WINDOW_MILLIS = 4L * 60L * 60L * 1000L
 }

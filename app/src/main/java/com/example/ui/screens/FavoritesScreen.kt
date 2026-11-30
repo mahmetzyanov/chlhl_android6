@@ -159,14 +159,32 @@ fun FavoritesScreen(
             } else {
                 if (state.favoriteTeams.isNotEmpty()) {
                     item(key = "fav_notifications_banner") {
-                        val notifEnabled = state.preferences.matchNotificationsEnabled
+                        val upcomingEnabled = state.preferences.matchNotificationsEnabled
+                        val finishedEnabled = state.preferences.finishedMatchNotificationsEnabled
+                        val anyEnabled = upcomingEnabled || finishedEnabled
+                        val intervalLabel = UpcomingMatchFilter.formatLeadTimeRu(
+                            state.preferences.notificationCheckIntervalMinutes
+                        )
+                        val leadLabel = UpcomingMatchFilter.formatLeadTimeRu(
+                            state.preferences.notificationLeadMinutes
+                        )
+                        val bannerSubtitle = when {
+                            upcomingEnabled && finishedEnabled ->
+                                "До старта (за $leadLabel) и итоговый счёт · каждые $intervalLabel"
+                            upcomingEnabled ->
+                                "За $leadLabel до старта · проверка каждые $intervalLabel"
+                            finishedEnabled ->
+                                "Итоговый счёт после завершения · проверка каждые $intervalLabel"
+                            else ->
+                                "Включите уведомления, чтобы не пропустить игры и итоги любимых команд"
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                                 .testTag("favorites_notifications_banner"),
                             shape = MaterialTheme.shapes.medium,
-                            color = if (notifEnabled) {
+                            color = if (anyEnabled) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
@@ -181,13 +199,13 @@ fun FavoritesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (notifEnabled) {
+                                    imageVector = if (anyEnabled) {
                                         Icons.Filled.NotificationsActive
                                     } else {
                                         Icons.Outlined.NotificationsNone
                                     },
                                     contentDescription = null,
-                                    tint = if (notifEnabled) {
+                                    tint = if (anyEnabled) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -196,20 +214,16 @@ fun FavoritesScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (notifEnabled) {
-                                            "Push-напоминания включены"
+                                        text = if (anyEnabled) {
+                                            "Push-уведомления включены"
                                         } else {
-                                            "Push-напоминания о матчах выключены"
+                                            "Push-уведомления о матчах выключены"
                                         },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = if (notifEnabled) {
-                                            "За ${UpcomingMatchFilter.formatLeadTimeRu(state.preferences.notificationLeadMinutes)} до старта · проверка каждые ${UpcomingMatchFilter.formatLeadTimeRu(state.preferences.notificationCheckIntervalMinutes)}"
-                                        } else {
-                                            "Включите уведомления, чтобы не пропустить игры любимых команд"
-                                        },
+                                        text = bannerSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -222,7 +236,7 @@ fun FavoritesScreen(
                                         .height(48.dp)
                                         .testTag("favorites_notifications_settings_btn")
                                 ) {
-                                    Text(if (notifEnabled) "Настроить" else "Включить")
+                                    Text(if (anyEnabled) "Настроить" else "Включить")
                                 }
                             }
                         }

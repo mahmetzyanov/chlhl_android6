@@ -8,6 +8,7 @@ import com.example.data.local.toEntity
 import com.example.data.model.Division
 import com.example.data.model.FavoriteTeam
 import com.example.data.model.HockeyMatch
+import com.example.data.model.MatchStatus
 import com.example.data.model.Player
 import com.example.data.model.StandingRow
 import com.example.data.model.SyncState
@@ -15,6 +16,7 @@ import com.example.data.model.Team
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
 import com.example.data.remote.ChlhlScraperService
+import com.example.notification.UpcomingMatchFilter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -227,6 +229,22 @@ class LeagueRepository(
     suspend fun setSiteBaseUrl(url: String) = preferencesRepository.setSiteBaseUrl(url)
     suspend fun setMatchNotificationsEnabled(enabled: Boolean) =
         preferencesRepository.setMatchNotificationsEnabled(enabled)
+    suspend fun setFinishedMatchNotificationsEnabled(enabled: Boolean) {
+        val seedKeys = if (enabled) {
+            dao.getAllMatchesOnce()
+                .map { it.toDomain() }
+                .filter { it.status == MatchStatus.FINISHED && it.homeScore != null && it.awayScore != null }
+                .map { UpcomingMatchFilter.finishedNotificationKey(it) }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        preferencesRepository.setFinishedMatchNotificationsEnabled(
+            enabled = enabled,
+            seedFinishedKeys = seedKeys,
+            baselineMillis = System.currentTimeMillis()
+        )
+    }
     suspend fun setNotificationLeadMinutes(minutes: Int) =
         preferencesRepository.setNotificationLeadMinutes(minutes)
     suspend fun setNotificationCheckIntervalMinutes(minutes: Int) =
@@ -237,6 +255,12 @@ class LeagueRepository(
     suspend fun getNotifiedMatchKeys(): Set<String> = preferencesRepository.getNotifiedMatchKeys()
     suspend fun markMatchesNotified(newKeys: Set<String>, activeMatchIds: Set<String>) =
         preferencesRepository.markMatchesNotified(newKeys, activeMatchIds)
+    suspend fun getFinishedNotificationsBaselineMillis(): Long =
+        preferencesRepository.getFinishedNotificationsBaselineMillis()
+    suspend fun getNotifiedFinishedMatchKeys(): Set<String> =
+        preferencesRepository.getNotifiedFinishedMatchKeys()
+    suspend fun markFinishedMatchesNotified(newKeys: Set<String>, activeMatchIds: Set<String>) =
+        preferencesRepository.markFinishedMatchesNotified(newKeys, activeMatchIds)
 
     suspend fun clearCache() {
         dao.clearAll()

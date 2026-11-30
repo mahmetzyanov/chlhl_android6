@@ -556,6 +556,7 @@ private fun ChlhlAppShell(
                                 useDynamicColor = uiState.preferences.useDynamicColor,
                                 syncState = syncUiState,
                                 matchNotificationsEnabled = uiState.preferences.matchNotificationsEnabled,
+                                finishedMatchNotificationsEnabled = uiState.preferences.finishedMatchNotificationsEnabled,
                                 notificationLeadMinutes = uiState.preferences.notificationLeadMinutes,
                                 notificationCheckIntervalMinutes = uiState.preferences.notificationCheckIntervalMinutes,
                                 favoriteTeamsCount = uiState.favoriteTeamIds.size,
@@ -568,18 +569,31 @@ private fun ChlhlAppShell(
                                         app.container.matchNotificationScheduler.runImmediateCheck()
                                         viewModel.notifyUserMessage("Уведомления о матчах любимых команд включены")
                                     } else {
-                                        viewModel.notifyUserMessage("Уведомления о матчах отключены")
+                                        viewModel.notifyUserMessage("Уведомления перед началом матчей отключены")
+                                    }
+                                },
+                                onFinishedMatchNotificationsEnabledChange = { enabled ->
+                                    viewModel.setFinishedMatchNotificationsEnabled(enabled)
+                                    if (enabled) {
+                                        app.container.matchNotificationScheduler.runImmediateCheck()
+                                        viewModel.notifyUserMessage("Уведомления с итоговым счётом включены")
+                                    } else {
+                                        viewModel.notifyUserMessage("Уведомления об итогах матчей отключены")
                                     }
                                 },
                                 onNotificationLeadMinutesChange = viewModel::setNotificationLeadMinutes,
                                 onNotificationCheckIntervalChange = viewModel::setNotificationCheckIntervalMinutes,
                                 onCheckNotificationsNow = {
                                     app.container.matchNotificationScheduler.runImmediateCheck()
-                                    viewModel.notifyUserMessage("Проверка предстоящих матчей запущена")
+                                    viewModel.notifyUserMessage("Проверка расписания и результатов запущена")
                                 },
                                 onSendTestNotification = {
+                                    val preferResultPreview = uiState.preferences.finishedMatchNotificationsEnabled &&
+                                        !uiState.preferences.matchNotificationsEnabled
                                     val sent = app.container.matchNotificationHelper.showTestNotification(
-                                        nextFavoriteMatch = uiState.favoriteUpcomingMatches.firstOrNull()
+                                        nextFavoriteMatch = uiState.favoriteUpcomingMatches.firstOrNull(),
+                                        lastFinishedFavoriteMatch = uiState.favoritePastMatches.firstOrNull(),
+                                        preferResultPreview = preferResultPreview
                                     )
                                     viewModel.notifyUserMessage(
                                         if (sent) {

@@ -22,7 +22,7 @@ class HourlySyncWorker(
             return Result.success()
         }
         val refreshed = repository.refreshAll(force = true)
-        if (refreshed && prefs.matchNotificationsEnabled) {
+        if (refreshed && (prefs.matchNotificationsEnabled || prefs.finishedMatchNotificationsEnabled)) {
             app.container.matchNotificationScheduler.runImmediateCheck()
         }
         return if (refreshed) Result.success() else Result.retry()

@@ -31,9 +31,12 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SYNC_MILLIS = longPreferencesKey("last_sync_millis")
         val SITE_BASE_URL = stringPreferencesKey("site_base_url")
         val MATCH_NOTIFICATIONS_ENABLED = booleanPreferencesKey("match_notifications_enabled")
+        val FINISHED_MATCH_NOTIFICATIONS_ENABLED = booleanPreferencesKey("finished_match_notifications_enabled")
         val NOTIFICATION_LEAD_MINUTES = intPreferencesKey("notification_lead_minutes")
         val NOTIFICATION_CHECK_INTERVAL_MINUTES = intPreferencesKey("notification_check_interval_minutes")
         val NOTIFIED_MATCH_KEYS = stringSetPreferencesKey("notified_match_keys")
+        val NOTIFIED_FINISHED_MATCH_KEYS = stringSetPreferencesKey("notified_finished_match_keys")
+        val FINISHED_NOTIFICATIONS_BASELINE_MILLIS = longPreferencesKey("finished_notifications_baseline_millis")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.userPreferencesDataStore.data.map { prefs ->
@@ -50,6 +53,7 @@ class UserPreferencesRepository(private val context: Context) {
             lastSyncMillis = prefs[Keys.LAST_SYNC_MILLIS] ?: 0L,
             siteBaseUrl = prefs[Keys.SITE_BASE_URL]?.ifBlank { DEFAULT_SITE_URL } ?: DEFAULT_SITE_URL,
             matchNotificationsEnabled = prefs[Keys.MATCH_NOTIFICATIONS_ENABLED] ?: false,
+            finishedMatchNotificationsEnabled = prefs[Keys.FINISHED_MATCH_NOTIFICATIONS_ENABLED] ?: false,
             notificationLeadMinutes = prefs[Keys.NOTIFICATION_LEAD_MINUTES] ?: DEFAULT_NOTIFICATION_LEAD_MINUTES,
             notificationCheckIntervalMinutes = (prefs[Keys.NOTIFICATION_CHECK_INTERVAL_MINUTES]
                 ?: DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES).coerceAtLeast(MIN_CHECK_INTERVAL_MINUTES)
@@ -115,6 +119,43 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setFinishedMatchNotificationsEnabled(
+        enabled: Boolean,
+        seedFinishedKeys: Set<String> = emptySet(),
+        baselineMillis: Long = System.currentTimeMillis()
+    ) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.FINISHED_MATCH_NOTIFICATIONS_ENABLED] = enabled
+            if (enabled) {
+                prefs[Keys.FINISHED_NOTIFICATIONS_BASELINE_MILLIS] = baselineMillis
+                if (seedFinishedKeys.isNotEmpty()) {
+                    val existing = prefs[Keys.NOTIFIED_FINISHED_MATCH_KEYS] ?: emptySet()
+                    prefs[Keys.NOTIFIED_FINISHED_MATCH_KEYS] = existing + seedFinishedKeys
+                }
+            }
+        }
+    }
+
+    suspend fun getFinishedNotificationsBaselineMillis(): Long {
+        return context.userPreferencesDataStore.data.first()[Keys.FINISHED_NOTIFICATIONS_BASELINE_MILLIS] ?: 0L
+    }
+
+    suspend fun getNotifiedFinishedMatchKeys(): Set<String> {
+        return context.userPreferencesDataStore.data.first()[Keys.NOTIFIED_FINISHED_MATCH_KEYS] ?: emptySet()
+    }
+
+    suspend fun markFinishedMatchesNotified(newKeys: Set<String>, activeMatchIds: Set<String>) {
+        context.userPreferencesDataStore.edit { prefs ->
+            val existing = prefs[Keys.NOTIFIED_FINISHED_MATCH_KEYS] ?: emptySet()
+            val retained = existing.filter { key ->
+                val matchId = key.substringBefore('@')
+                matchId in activeMatchIds
+            }.toMutableSet()
+            retained.addAll(newKeys)
+            prefs[Keys.NOTIFIED_FINISHED_MATCH_KEYS] = retained
+        }
+    }
+
     suspend fun setNotificationLeadMinutes(minutes: Int) {
         context.userPreferencesDataStore.edit { prefs ->
             prefs[Keys.NOTIFICATION_LEAD_MINUTES] = minutes.coerceIn(15, 24 * 60)
@@ -146,6 +187,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun clearNotifiedMatchKeys() {
         context.userPreferencesDataStore.edit { prefs ->
             prefs.remove(Keys.NOTIFIED_MATCH_KEYS)
+            prefs.remove(Keys.NOTIFIED_FINISHED_MATCH_KEYS)
         }
     }
 

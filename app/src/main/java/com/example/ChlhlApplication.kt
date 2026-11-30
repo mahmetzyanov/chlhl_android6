@@ -30,7 +30,10 @@ class ChlhlApplication : Application() {
         }
         appScope.launch {
             container.preferencesRepository.preferencesFlow
-                .map { it.matchNotificationsEnabled to it.notificationCheckIntervalMinutes }
+                .map {
+                    (it.matchNotificationsEnabled || it.finishedMatchNotificationsEnabled) to
+                        it.notificationCheckIntervalMinutes
+                }
                 .distinctUntilChanged()
                 .collect { (enabled, intervalMinutes) ->
                     container.matchNotificationScheduler.updateSchedule(

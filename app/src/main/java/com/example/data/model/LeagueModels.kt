@@ -218,6 +218,7 @@ data class UserPreferences(
     val lastSyncMillis: Long = 0L,
     val siteBaseUrl: String = "https://www.chlhl.ru",
     val matchNotificationsEnabled: Boolean = false,
+    val finishedMatchNotificationsEnabled: Boolean = false,
     val notificationLeadMinutes: Int = 120,
     val notificationCheckIntervalMinutes: Int = 30
 )

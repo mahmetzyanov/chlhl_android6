@@ -22,7 +22,7 @@ class MatchNotificationHelper(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return
-        val channel = NotificationChannel(
+        val upcomingChannel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.notification_channel_matches_name),
             NotificationManager.IMPORTANCE_HIGH
@@ -30,7 +30,16 @@ class MatchNotificationHelper(private val context: Context) {
             description = context.getString(R.string.notification_channel_matches_desc)
             enableVibration(true)
         }
-        manager.createNotificationChannel(channel)
+        val resultsChannel = NotificationChannel(
+            CHANNEL_ID_RESULTS,
+            context.getString(R.string.notification_channel_results_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.notification_channel_results_desc)
+            enableVibration(true)
+        }
+        manager.createNotificationChannel(upcomingChannel)
+        manager.createNotificationChannel(resultsChannel)
     }
 
     fun hasNotificationPermission(): Boolean {
@@ -111,9 +120,120 @@ class MatchNotificationHelper(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun showTestNotification(nextFavoriteMatch: HockeyMatch?): Boolean {
+    fun showFinishedMatchResultNotification(
+        match: HockeyMatch,
+        favoriteTeamIds: Set<String>
+    ): Boolean {
+        if (!hasNotificationPermission()) return false
+        val homeScore = match.homeScore ?: return false
+        val awayScore = match.awayScore ?: return false
+        ensureChannelCreated()
+
+        val title = UpcomingMatchFilter.formatFinishedMatchHeadline(match, favoriteTeamIds)
+        val periodsSummary = if (match.periodScores.isNotEmpty()) {
+            match.periodScores.joinToString(", ") { "${it.homeGoals}:${it.awayGoals}" }
+        } else {
+            ""
+        }
+        val shortText = buildString {
+            if (periodsSummary.isNotBlank()) {
+                append("По периодам: $periodsSummary")
+                if (match.divisionName.isNotBlank()) append(" · ${match.divisionName}")
+            } else {
+                append("Итоговый счёт $homeScore:$awayScore")
+                if (match.divisionName.isNotBlank()) append(" · ${match.divisionName}")
+            }
+        }
+        val bigText = buildString {
+            append("${match.homeTeamName} $homeScore : $awayScore ${match.awayTeamName}")
+            if (periodsSummary.isNotBlank()) {
+                append("\nПо периодам: $periodsSummary")
+            }
+            if (match.divisionName.isNotBlank()) {
+                append("\nДивизион: ${match.divisionName}")
+            }
+            if (match.arenaName.isNotBlank()) {
+                append("\nАрена: ${match.arenaName}")
+            }
+            append("\nНажмите, чтобы открыть протокол матча.")
+        }
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_MATCH_ID, match.id)
+        }
+        val notificationId = finishedNotificationIdForMatch(match.id)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_RESULTS)
+            .setSmallIcon(R.drawable.ic_notification_hockey)
+            .setContentTitle(title)
+            .setContentText(shortText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setGroup(NOTIFICATION_GROUP_RESULTS_KEY)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showTestNotification(
+        nextFavoriteMatch: HockeyMatch?,
+        lastFinishedFavoriteMatch: HockeyMatch? = null,
+        preferResultPreview: Boolean = false
+    ): Boolean {
         if (!hasNotificationPermission()) return false
         ensureChannelCreated()
+
+        if (preferResultPreview) {
+            val title = if (lastFinishedFavoriteMatch != null &&
+                lastFinishedFavoriteMatch.homeScore != null &&
+                lastFinishedFavoriteMatch.awayScore != null
+            ) {
+                "Итог матча: ${lastFinishedFavoriteMatch.homeTeamName} ${lastFinishedFavoriteMatch.homeScore}:${lastFinishedFavoriteMatch.awayScore} ${lastFinishedFavoriteMatch.awayTeamName}"
+            } else {
+                "Итоги матчей ЧЛХЛ активны"
+            }
+            val body = if (lastFinishedFavoriteMatch != null) {
+                "Последняя завершённая игра (${lastFinishedFavoriteMatch.dateLabel}). Так будут приходить уведомления с итоговым счётом."
+            } else {
+                "Сразу после завершения матча любимой команды вы получите уведомление с итоговым счётом."
+            }
+            val tapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (lastFinishedFavoriteMatch != null) {
+                    putExtra(EXTRA_MATCH_ID, lastFinishedFavoriteMatch.id)
+                }
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                TEST_NOTIFICATION_ID,
+                tapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID_RESULTS)
+                .setSmallIcon(R.drawable.ic_notification_hockey)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            NotificationManagerCompat.from(context).notify(TEST_NOTIFICATION_ID, notification)
+            return true
+        }
 
         val title = if (nextFavoriteMatch != null) {
             "Ближайший матч: ${nextFavoriteMatch.homeTeamName} — ${nextFavoriteMatch.awayTeamName}"
@@ -124,7 +244,7 @@ class MatchNotificationHelper(private val context: Context) {
             val arena = nextFavoriteMatch.arenaName.ifBlank { "Арена ЧЛХЛ" }
             "${nextFavoriteMatch.dateLabel} в ${nextFavoriteMatch.timeLabel} · $arena. Вы получите напоминание перед стартом."
         } else {
-            "Вы будете получать напоминания о предстоящих матчах выбранных любимых команд."
+            "Вы будете получать напоминания о предстоящих матчах и итоговом счёте выбранных любимых команд."
         }
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
@@ -159,11 +279,18 @@ class MatchNotificationHelper(private val context: Context) {
         return MATCH_NOTIFICATION_ID_BASE + (matchId.hashCode() and 0x7FFF)
     }
 
+    private fun finishedNotificationIdForMatch(matchId: String): Int {
+        return FINISHED_NOTIFICATION_ID_BASE + (matchId.hashCode() and 0x7FFF)
+    }
+
     companion object {
         const val CHANNEL_ID = "chlhl_upcoming_matches"
+        const val CHANNEL_ID_RESULTS = "chlhl_finished_match_results"
         const val NOTIFICATION_GROUP_KEY = "com.example.chlhl.UPCOMING_MATCHES"
+        const val NOTIFICATION_GROUP_RESULTS_KEY = "com.example.chlhl.FINISHED_MATCH_RESULTS"
         const val EXTRA_MATCH_ID = "extra_open_match_id"
         private const val MATCH_NOTIFICATION_ID_BASE = 2000
+        private const val FINISHED_NOTIFICATION_ID_BASE = 40000
         private const val TEST_NOTIFICATION_ID = 1999
     }
 }

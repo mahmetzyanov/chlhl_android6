@@ -653,6 +653,10 @@ class MainViewModel(
         viewModelScope.launch { repository.setMatchNotificationsEnabled(enabled) }
     }
 
+    fun setFinishedMatchNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setFinishedMatchNotificationsEnabled(enabled) }
+    }
+
     fun setNotificationLeadMinutes(minutes: Int) {
         viewModelScope.launch { repository.setNotificationLeadMinutes(minutes) }
     }
