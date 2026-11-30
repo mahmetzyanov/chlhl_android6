@@ -208,4 +208,64 @@ class ChlhlSyncFlowTest {
         )
         assertTrue(noMatch.searchedStandings.isEmpty())
     }
+
+    @Test
+    fun teamOverviews_aggregatesStatsFiltersAndSortsCorrectly() {
+        val teams = listOf(
+            Team("t_1", "Металлург", null, "d_1", "Премьер"),
+            Team("t_2", "Сталь-74", null, "d_1", "Премьер"),
+            Team("t_3", "Молния", null, "d_2", "Любитель")
+        )
+        val standings = listOf(
+            StandingRow("s_1", "d_1", "Премьер", 1, "t_1", "Металлург", null, 10, 8, 0, 2, 0, 35, 18, 16, true),
+            StandingRow("s_2", "d_1", "Премьер", 2, "t_2", "Сталь-74", null, 10, 6, 1, 3, 0, 44, 29, 14, true),
+            StandingRow("s_3", "d_2", "Любитель", 1, "t_3", "Молния", null, 8, 7, 0, 1, 0, 30, 12, 14, true)
+        )
+        val finishedMatch = HockeyMatch(
+            id = "m_done",
+            divisionId = "d_1",
+            divisionName = "Премьер",
+            homeTeamId = "t_1",
+            homeTeamName = "Металлург",
+            awayTeamId = "t_2",
+            awayTeamName = "Сталь-74",
+            startEpochMillis = 1_760_000_000_000L,
+            dateLabel = "25.11.2026",
+            timeLabel = "19:00",
+            arenaName = "ЛД «Трактор»",
+            status = MatchStatus.FINISHED,
+            homeScore = 4,
+            awayScore = 2
+        )
+        val baseState = com.example.ui.viewmodel.MainUiState(
+            divisions = listOf(Division("d_1", "Премьер"), Division("d_2", "Любитель")),
+            teams = teams,
+            standings = standings,
+            matches = listOf(finishedMatch)
+        )
+
+        // Default POINTS sort puts Металлург first and computes recent form from finished matches
+        val byPoints = baseState.filteredTeamOverviews
+        assertEquals("Металлург", byPoints.first().team.name)
+        assertEquals(listOf("В"), byPoints.first().recentForm)
+        assertEquals(80, byPoints.first().winRatePercent)
+
+        // ATTACK sort puts Сталь-74 (44 goals) first
+        val byAttack = baseState.copy(
+            filters = baseState.filters.copy(selectedTeamSort = com.example.ui.viewmodel.TeamSortMode.ATTACK)
+        ).filteredTeamOverviews
+        assertEquals("Сталь-74", byAttack.first().team.name)
+
+        // DEFENSE sort puts Молния (1.5 GA/game) first
+        val byDefense = baseState.copy(
+            filters = baseState.filters.copy(selectedTeamSort = com.example.ui.viewmodel.TeamSortMode.DEFENSE)
+        ).filteredTeamOverviews
+        assertEquals("Молния", byDefense.first().team.name)
+
+        // Division filter scopes teams strictly to selected division
+        val div2Only = baseState.copy(
+            filters = baseState.filters.copy(selectedTeamDivisionId = "d_2")
+        ).filteredTeamOverviews
+        assertEquals(listOf("Молния"), div2Only.map { it.team.name })
+    }
 }

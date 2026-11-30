@@ -38,6 +38,40 @@ enum class LeagueSubTab(val titleRu: String) {
     PENALTIES("Штрафники")
 }
 
+enum class TeamSortMode(val titleRu: String) {
+    POINTS("По очкам"),
+    WINS("По победам"),
+    ATTACK("По атаке"),
+    DEFENSE("По обороне"),
+    NAME("По названию")
+}
+
+data class TeamOverview(
+    val team: Team,
+    val standing: StandingRow?,
+    val isFavorite: Boolean,
+    val rosterCount: Int,
+    val upcomingMatch: HockeyMatch?,
+    val lastFinishedMatch: HockeyMatch?,
+    val recentForm: List<String>
+) {
+    val gamesPlayed: Int get() = standing?.gamesPlayed ?: 0
+    val totalWins: Int get() = standing?.let { it.wins + it.overtimeWins } ?: 0
+    val totalLosses: Int get() = standing?.let { it.losses + it.overtimeLosses } ?: 0
+    val goalsFor: Int get() = standing?.goalsFor ?: 0
+    val goalsAgainst: Int get() = standing?.goalsAgainst ?: 0
+    val goalDiff: Int get() = standing?.goalDiff ?: 0
+    val points: Int get() = standing?.points ?: team.points ?: 0
+    val rank: Int? get() = standing?.rank ?: team.rank
+    val isPlayoffZone: Boolean get() = standing?.isPlayoffZone == true
+    val winRatePercent: Int
+        get() = if (gamesPlayed > 0) ((totalWins * 100.0) / gamesPlayed).toInt() else 0
+    val goalsForPerGame: Double
+        get() = if (gamesPlayed > 0) goalsFor.toDouble() / gamesPlayed else 0.0
+    val goalsAgainstPerGame: Double
+        get() = if (gamesPlayed > 0) goalsAgainst.toDouble() / gamesPlayed else 0.0
+}
+
 data class FilterState(
     val selectedMatchTab: MatchTab = MatchTab.UPCOMING,
     val selectedMatchDivisionId: String? = null,
@@ -46,6 +80,10 @@ data class FilterState(
     val selectedDateLabel: String? = null,
     val matchSearchQuery: String = "",
     val onlyFavoriteTeamsInMatches: Boolean = false,
+    val teamSearchQuery: String = "",
+    val selectedTeamDivisionId: String? = null,
+    val selectedTeamSort: TeamSortMode = TeamSortMode.POINTS,
+    val onlyFavoriteTeamsInDirectory: Boolean = false,
     val selectedLeagueDivisionId: String? = null,
     val selectedLeagueSubTab: LeagueSubTab = LeagueSubTab.STANDINGS,
     val standingsSearchQuery: String = "",
@@ -208,6 +246,113 @@ data class MainUiState(
 
     fun standingForTeam(teamId: String): StandingRow? = standings.firstOrNull { it.teamId == teamId }
 
+    val allTeamOverviews: List<TeamOverview>
+        get() {
+            val standingByTeamId = standings.associateBy { it.teamId }
+            val teamMap = linkedMapOf<String, Team>()
+            teams.forEach { teamMap[it.id] = it }
+            standings.forEach { row ->
+                if (row.teamId !in teamMap) {
+                    teamMap[row.teamId] = Team(
+                        id = row.teamId,
+                        name = row.teamName,
+                        logoUrl = row.teamLogoUrl,
+                        divisionId = row.divisionId,
+                        divisionName = row.divisionName,
+                        rank = row.rank,
+                        points = row.points
+                    )
+                }
+            }
+
+            val rosterCountByTeam = players.groupingBy { it.currentTeamId }.eachCount()
+            val favIds = favoriteTeamIds
+
+            return teamMap.values.map { rawTeam ->
+                val standing = standingByTeamId[rawTeam.id]
+                val teamMatches = matches.filter { it.homeTeamId == rawTeam.id || it.awayTeamId == rawTeam.id }
+                val upcoming = teamMatches
+                    .filter { it.status == MatchStatus.UPCOMING || it.status == MatchStatus.LIVE || it.status == MatchStatus.POSTPONED }
+                    .minByOrNull { it.startEpochMillis }
+                val finishedDesc = teamMatches
+                    .filter { it.status == MatchStatus.FINISHED }
+                    .sortedByDescending { it.startEpochMillis }
+
+                val computedForm = if (rawTeam.recentForm.isNotEmpty()) {
+                    rawTeam.recentForm.take(5)
+                } else {
+                    finishedDesc.take(5).mapNotNull { m ->
+                        val h = m.homeScore ?: return@mapNotNull null
+                        val a = m.awayScore ?: return@mapNotNull null
+                        val isHome = m.homeTeamId == rawTeam.id
+                        val teamScore = if (isHome) h else a
+                        val oppScore = if (isHome) a else h
+                        when {
+                            teamScore > oppScore -> "В"
+                            teamScore < oppScore -> "П"
+                            else -> "Н"
+                        }
+                    }
+                }
+
+                TeamOverview(
+                    team = rawTeam.copy(
+                        rank = standing?.rank ?: rawTeam.rank,
+                        points = standing?.points ?: rawTeam.points,
+                        divisionId = standing?.divisionId?.ifBlank { rawTeam.divisionId } ?: rawTeam.divisionId,
+                        divisionName = standing?.divisionName?.ifBlank { rawTeam.divisionName } ?: rawTeam.divisionName
+                    ),
+                    standing = standing,
+                    isFavorite = rawTeam.id in favIds,
+                    rosterCount = rosterCountByTeam[rawTeam.id] ?: 0,
+                    upcomingMatch = upcoming,
+                    lastFinishedMatch = finishedDesc.firstOrNull(),
+                    recentForm = computedForm
+                )
+            }
+        }
+
+    val filteredTeamOverviews: List<TeamOverview>
+        get() {
+            val query = normalizeTeamQuery(filters.teamSearchQuery)
+            val filtered = allTeamOverviews.filter { overview ->
+                val matchesDiv = filters.selectedTeamDivisionId == null ||
+                    overview.team.divisionId == filters.selectedTeamDivisionId
+                val matchesFav = !filters.onlyFavoriteTeamsInDirectory || overview.isFavorite
+                val matchesQuery = query.isEmpty() ||
+                    normalizeTeamQuery(overview.team.name).contains(query) ||
+                    normalizeTeamQuery(overview.team.divisionName).contains(query)
+                matchesDiv && matchesFav && matchesQuery
+            }
+
+            return when (filters.selectedTeamSort) {
+                TeamSortMode.POINTS -> filtered.sortedWith(
+                    compareByDescending<TeamOverview> { it.points }
+                        .thenByDescending { it.goalDiff }
+                        .thenBy { it.rank ?: Int.MAX_VALUE }
+                        .thenBy { it.team.name }
+                )
+                TeamSortMode.WINS -> filtered.sortedWith(
+                    compareByDescending<TeamOverview> { it.totalWins }
+                        .thenByDescending { it.winRatePercent }
+                        .thenByDescending { it.points }
+                        .thenBy { it.team.name }
+                )
+                TeamSortMode.ATTACK -> filtered.sortedWith(
+                    compareByDescending<TeamOverview> { it.goalsFor }
+                        .thenByDescending { it.goalsForPerGame }
+                        .thenBy { it.team.name }
+                )
+                TeamSortMode.DEFENSE -> filtered.sortedWith(
+                    compareBy<TeamOverview> { if (it.gamesPlayed > 0) 0 else 1 }
+                        .thenBy { it.goalsAgainstPerGame }
+                        .thenBy { it.goalsAgainst }
+                        .thenBy { it.team.name }
+                )
+                TeamSortMode.NAME -> filtered.sortedBy { it.team.name.lowercase() }
+            }
+        }
+
     val favoritePlayers: List<Player>
         get() = players.filter { it.id in preferences.favoritePlayerIds }
 
@@ -346,6 +491,32 @@ class MainViewModel(
         }
     }
 
+    fun updateTeamSearch(query: String) {
+        filterState.update { it.copy(teamSearchQuery = query) }
+    }
+
+    fun selectTeamDivision(divisionId: String?) {
+        filterState.update { it.copy(selectedTeamDivisionId = divisionId) }
+    }
+
+    fun selectTeamSort(sort: TeamSortMode) {
+        filterState.update { it.copy(selectedTeamSort = sort) }
+    }
+
+    fun toggleOnlyFavoriteTeamsInDirectory() {
+        filterState.update { it.copy(onlyFavoriteTeamsInDirectory = !it.onlyFavoriteTeamsInDirectory) }
+    }
+
+    fun clearTeamFilters() {
+        filterState.update {
+            it.copy(
+                teamSearchQuery = "",
+                selectedTeamDivisionId = null,
+                onlyFavoriteTeamsInDirectory = false
+            )
+        }
+    }
+
     fun selectLeagueDivision(divisionId: String?) {
         filterState.update { it.copy(selectedLeagueDivisionId = divisionId) }
     }
@@ -376,6 +547,18 @@ class MainViewModel(
 
     fun toggleFavoriteTeam(teamId: String) {
         viewModelScope.launch { repository.toggleFavoriteTeam(teamId) }
+    }
+
+    fun toggleFavoriteTeam(team: Team) {
+        viewModelScope.launch {
+            repository.toggleFavoriteTeam(
+                teamId = team.id,
+                teamName = team.name,
+                teamLogoUrl = team.logoUrl,
+                divisionId = team.divisionId,
+                divisionName = team.divisionName
+            )
+        }
     }
 
     fun toggleFavoriteTeam(row: StandingRow) {

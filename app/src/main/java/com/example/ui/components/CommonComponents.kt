@@ -363,6 +363,21 @@ fun EmptyDataCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = { openExternalUrl(context, siteBaseUrl) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_site_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInBrowser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Сайт лиги")
+                    }
                     Button(
                         onClick = onRefreshClick,
                         enabled = !isRefreshing,
@@ -378,21 +393,6 @@ fun EmptyDataCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(if (isRefreshing) "Загрузка…" else "Обновить")
-                    }
-                    OutlinedButton(
-                        onClick = { openExternalUrl(context, siteBaseUrl) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("open_site_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInBrowser,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Сайт лиги")
                     }
                 }
             }

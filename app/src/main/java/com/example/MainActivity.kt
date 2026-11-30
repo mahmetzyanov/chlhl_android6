@@ -18,10 +18,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsHockey
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SportsHockey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -56,6 +59,7 @@ import com.example.ui.navigation.PlayerDetailRoute
 import com.example.ui.navigation.PlayersRoute
 import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.TeamDetailRoute
+import com.example.ui.navigation.TeamsRoute
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.LeagueScreen
 import com.example.ui.screens.MatchDetailScreen
@@ -64,6 +68,7 @@ import com.example.ui.screens.PlayerDetailScreen
 import com.example.ui.screens.PlayersScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TeamDetailScreen
+import com.example.ui.screens.TeamsScreen
 import com.example.ui.theme.ChlhlTheme
 import com.example.ui.theme.resolveDarkTheme
 import com.example.ui.viewmodel.ChlhlSyncViewModel
@@ -136,13 +141,6 @@ private fun ChlhlAppShell(
 
     val topDestinations = listOf(
         TopLevelDestination(
-            route = MatchesRoute,
-            labelRes = R.string.nav_matches,
-            selectedIcon = Icons.Filled.SportsHockey,
-            unselectedIcon = Icons.Outlined.SportsHockey,
-            testTag = "nav_matches"
-        ),
-        TopLevelDestination(
             route = LeagueRoute,
             labelRes = R.string.nav_league,
             selectedIcon = Icons.Filled.EmojiEvents,
@@ -157,6 +155,20 @@ private fun ChlhlAppShell(
             testTag = "nav_players"
         ),
         TopLevelDestination(
+            route = MatchesRoute,
+            labelRes = R.string.nav_matches,
+            selectedIcon = Icons.Filled.SportsHockey,
+            unselectedIcon = Icons.Outlined.SportsHockey,
+            testTag = "nav_matches"
+        ),
+        TopLevelDestination(
+            route = TeamsRoute,
+            labelRes = R.string.nav_teams,
+            selectedIcon = Icons.Filled.Shield,
+            unselectedIcon = Icons.Outlined.Shield,
+            testTag = "nav_teams"
+        ),
+        TopLevelDestination(
             route = FavoritesRoute,
             labelRes = R.string.nav_favorites,
             selectedIcon = Icons.Filled.Favorite,
@@ -167,12 +179,14 @@ private fun ChlhlAppShell(
 
     val isTopLevel = currentDestination?.let { dest ->
         dest.hasRoute<MatchesRoute>() ||
+            dest.hasRoute<TeamsRoute>() ||
             dest.hasRoute<LeagueRoute>() ||
             dest.hasRoute<PlayersRoute>() ||
             dest.hasRoute<FavoritesRoute>()
     } ?: true
 
     val topBarTitle = when {
+        currentDestination?.hasRoute<TeamsRoute>() == true -> "Команды · ЧЛХЛ"
         currentDestination?.hasRoute<LeagueRoute>() == true -> "Лига · ЧЛХЛ"
         currentDestination?.hasRoute<PlayersRoute>() == true -> "Игроки · ЧЛХЛ"
         currentDestination?.hasRoute<FavoritesRoute>() == true -> "Избранное"
@@ -208,7 +222,13 @@ private fun ChlhlAppShell(
                                     contentDescription = stringResource(item.labelRes)
                                 )
                             },
-                            label = { Text(stringResource(item.labelRes)) },
+                            label = {
+                                Text(
+                                    text = stringResource(item.labelRes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier.testTag(item.testTag)
                         )
                     }
@@ -247,7 +267,13 @@ private fun ChlhlAppShell(
                                             contentDescription = stringResource(item.labelRes)
                                         )
                                     },
-                                    label = { Text(stringResource(item.labelRes)) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(item.labelRes),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     modifier = Modifier.testTag(item.testTag)
                                 )
                             }
@@ -280,6 +306,25 @@ private fun ChlhlAppShell(
                                 },
                                 onTeamClick = { teamId ->
                                     navController.navigate(TeamDetailRoute(teamId))
+                                }
+                            )
+                        }
+
+                        composable<TeamsRoute> {
+                            TeamsScreen(
+                                state = uiState,
+                                onSearchChange = viewModel::updateTeamSearch,
+                                onSelectDivision = viewModel::selectTeamDivision,
+                                onSelectSort = viewModel::selectTeamSort,
+                                onToggleOnlyFavorites = viewModel::toggleOnlyFavoriteTeamsInDirectory,
+                                onClearFilters = viewModel::clearTeamFilters,
+                                onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
+                                onRefresh = viewModel::refreshNow,
+                                onTeamClick = { teamId ->
+                                    navController.navigate(TeamDetailRoute(teamId))
+                                },
+                                onMatchClick = { matchId ->
+                                    navController.navigate(MatchDetailRoute(matchId))
                                 }
                             )
                         }
@@ -358,16 +403,19 @@ private fun ChlhlAppShell(
 
                         composable<TeamDetailRoute> { entry ->
                             val route = entry.toRoute<TeamDetailRoute>()
-                            val team = uiState.teams.firstOrNull { it.id == route.teamId }
+                            val overview = uiState.allTeamOverviews.firstOrNull { it.team.id == route.teamId }
+                            val team = overview?.team ?: uiState.teams.firstOrNull { it.id == route.teamId }
+                            val standing = overview?.standing ?: uiState.standingForTeam(route.teamId)
                             val roster = uiState.players.filter { it.currentTeamId == route.teamId }
                             val teamMatches = uiState.matches.filter {
                                 it.homeTeamId == route.teamId || it.awayTeamId == route.teamId
                             }
                             TeamDetailScreen(
-                                team = team,
+                                team = team?.copy(recentForm = overview?.recentForm ?: team.recentForm),
+                                standing = standing,
                                 roster = roster,
                                 matches = teamMatches,
-                                isFavorite = route.teamId in uiState.preferences.favoriteTeamIds,
+                                isFavorite = route.teamId in uiState.favoriteTeamIds,
                                 onBackClick = { navController.popBackStack() },
                                 onToggleFavorite = { viewModel.toggleFavoriteTeam(route.teamId) },
                                 onPlayerClick = { playerId ->

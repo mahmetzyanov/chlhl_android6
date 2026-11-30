@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -49,6 +50,7 @@ import com.example.data.model.HockeyMatch
 import com.example.data.model.MatchStatus
 import com.example.data.model.Player
 import com.example.data.model.PlayerPosition
+import com.example.data.model.StandingRow
 import com.example.data.model.Team
 import com.example.ui.components.DetailTopAppBar
 import com.example.ui.components.TeamLogoBadge
@@ -58,6 +60,7 @@ import com.example.ui.theme.TabularStatStyle
 @Composable
 fun TeamDetailScreen(
     team: Team?,
+    standing: StandingRow?,
     roster: List<Player>,
     matches: List<HockeyMatch>,
     isFavorite: Boolean,
@@ -133,64 +136,98 @@ fun TeamDetailScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, extended.cardBorder)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    TeamLogoBadge(
-                        teamName = team.name,
-                        logoUrl = team.logoUrl,
-                        size = 58.dp
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = team.name, style = MaterialTheme.typography.titleLarge)
-                        val rankInfo = buildString {
-                            append(team.divisionName)
-                            if (team.rank != null) append(" · ${team.rank} место")
-                            if (team.points != null) append(" · ${team.points} очк.")
-                        }
-                        Text(
-                            text = rankInfo,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        TeamLogoBadge(
+                            teamName = team.name,
+                            logoUrl = team.logoUrl,
+                            size = 58.dp
                         )
-                        if (team.recentForm.isNotEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Форма:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                team.recentForm.forEach { result ->
-                                    val bg = when (result) {
-                                        "В" -> extended.playoffAccent
-                                        "П" -> extended.liveAccent
-                                        else -> MaterialTheme.colorScheme.outline
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(bg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = result,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(text = team.name, style = MaterialTheme.typography.titleLarge)
+                            val rankInfo = buildString {
+                                append(team.divisionName)
+                                if (team.rank != null) append(" · ${team.rank} место")
+                                if (team.points != null) append(" · ${team.points} очк.")
+                            }
+                            Text(
+                                text = rankInfo,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (team.recentForm.isNotEmpty()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Форма:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    team.recentForm.forEach { result ->
+                                        val bg = when (result) {
+                                            "В" -> extended.playoffAccent
+                                            "П" -> extended.liveAccent
+                                            else -> MaterialTheme.colorScheme.outline
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(bg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = result,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    if (standing != null) {
+                        val totalWins = standing.wins + standing.overtimeWins
+                        val totalLosses = standing.losses + standing.overtimeLosses
+                        val diffText = if (standing.goalDiff > 0) "+${standing.goalDiff}" else standing.goalDiff.toString()
+                        val winPct = if (standing.gamesPlayed > 0) (totalWins * 100) / standing.gamesPlayed else 0
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("team_detail_stats_strip")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp, horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TeamDetailStatItem("И", standing.gamesPlayed.toString())
+                                TeamDetailStatItem("В", totalWins.toString())
+                                TeamDetailStatItem("П", totalLosses.toString())
+                                TeamDetailStatItem("Ш", "${standing.goalsFor}-${standing.goalsAgainst}")
+                                TeamDetailStatItem("+/-", diffText)
+                                TeamDetailStatItem("% поб.", "$winPct%")
+                                TeamDetailStatItem("О", standing.points.toString(), highlighted = true)
                             }
                         }
                     }
@@ -364,5 +401,25 @@ private fun TeamMatchesTab(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun TeamDetailStatItem(
+    label: String,
+    value: String,
+    highlighted: Boolean = false
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = TabularStatStyle.copy(fontWeight = FontWeight.Bold),
+            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        )
     }
 }

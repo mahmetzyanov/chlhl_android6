@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 data object MatchesRoute
 
 @Serializable
+data object TeamsRoute
+
+@Serializable
 data object LeagueRoute
 
 @Serializable

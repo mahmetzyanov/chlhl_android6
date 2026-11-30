@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">ЧЛХЛ</string>
     <string name="nav_matches">Матчи</string>
+    <string name="nav_teams">Команды</string>
     <string name="nav_league">Лига</string>
     <string name="nav_players">Игроки</string>
     <string name="nav_favorites">Избранное</string>
