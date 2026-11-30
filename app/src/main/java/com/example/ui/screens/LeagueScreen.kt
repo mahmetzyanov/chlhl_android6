@@ -46,7 +46,6 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,8 +65,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.LeaderboardCategory
 import com.example.data.model.Player
 import com.example.data.model.StandingRow
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
 import com.example.ui.components.PositionBadge
+import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.ShimmerListSkeleton
 import com.example.ui.components.SyncErrorBanner
 import com.example.ui.components.TeamLogoBadge
@@ -98,90 +99,101 @@ fun LeagueScreen(
     val subTabs = LeagueSubTab.entries
     val selectedSubTabIndex = subTabs.indexOf(state.filters.selectedLeagueSubTab).coerceAtLeast(0)
 
-    PullToRefreshBox(
-        isRefreshing = state.isRefreshing,
-        onRefresh = if (state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS) onSyncStandings else onRefresh,
-        modifier = modifier.fillMaxSize()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            SyncErrorBanner(
-                syncState = state.syncState,
-                lastSyncMillis = state.preferences.lastSyncMillis,
-                onRetry = if (state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS) onSyncStandings else onRefresh
-            )
+    Column(modifier = modifier.fillMaxSize()) {
+        SyncErrorBanner(
+            syncState = state.syncState,
+            lastSyncMillis = state.preferences.lastSyncMillis,
+            onRetry = if (state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS) onSyncStandings else onRefresh
+        )
 
-            if (state.divisions.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(state.divisions, key = { it.id }) { division ->
-                        val selected = state.activeLeagueDivisionId == division.id
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectDivision(division.id) },
-                            label = { Text(division.name) },
-                            modifier = Modifier.testTag("league_division_${division.id}")
-                        )
-                    }
-                }
-            }
-
-            ScrollableTabRow(
-                selectedTabIndex = selectedSubTabIndex,
-                edgePadding = 16.dp,
-                containerColor = MaterialTheme.colorScheme.background,
-                divider = { HorizontalDivider(color = LocalChlhlColors.current.cardBorder) }
+        if (state.divisions.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                subTabs.forEach { tab ->
-                    Tab(
-                        selected = state.filters.selectedLeagueSubTab == tab,
-                        onClick = { onSelectSubTab(tab) },
-                        text = { Text(tab.titleRu) },
-                        modifier = Modifier.testTag("league_tab_${tab.name.lowercase()}")
+                items(state.divisions, key = { it.id }) { division ->
+                    val selected = state.activeLeagueDivisionId == division.id
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectDivision(division.id) },
+                        label = { Text(division.name) },
+                        modifier = Modifier.testTag("league_division_${division.id}")
                     )
                 }
             }
+        }
 
-            when {
-                state.isRefreshing && !state.hasAnyData -> {
-                    ShimmerListSkeleton(count = 5)
-                }
+        ScrollableTabRow(
+            selectedTabIndex = selectedSubTabIndex,
+            edgePadding = 16.dp,
+            containerColor = MaterialTheme.colorScheme.background,
+            divider = { HorizontalDivider(color = LocalChlhlColors.current.cardBorder) }
+        ) {
+            subTabs.forEach { tab ->
+                Tab(
+                    selected = state.filters.selectedLeagueSubTab == tab,
+                    onClick = { onSelectSubTab(tab) },
+                    text = { Text(tab.titleRu) },
+                    modifier = Modifier.testTag("league_tab_${tab.name.lowercase()}")
+                )
+            }
+        }
 
-                state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS -> {
-                    StandingsTableContent(
-                        allDivisionRows = state.filteredStandings,
-                        searchedRows = state.searchedStandings,
-                        searchQuery = state.filters.standingsSearchQuery,
-                        onSearchQueryChange = onStandingsSearchChange,
-                        favoriteTeamIds = state.favoriteTeamIds,
-                        totalFavoriteTeamsCount = state.favoriteTeamIds.size,
-                        siteBaseUrl = state.preferences.siteBaseUrl,
-                        isRefreshing = state.isRefreshing,
-                        onSyncStandings = onSyncStandings,
-                        onToggleFavoriteTeam = onToggleFavoriteTeam,
-                        onOpenFavorites = onOpenFavorites,
-                        onTeamClick = onTeamClick
-                    )
-                }
-
-                else -> {
-                    val category = when (state.filters.selectedLeagueSubTab) {
-                        LeagueSubTab.SCORERS -> LeaderboardCategory.SCORERS
-                        LeagueSubTab.SNIPERS -> LeaderboardCategory.SNIPERS
-                        LeagueSubTab.ASSISTS -> LeaderboardCategory.ASSISTS
-                        LeagueSubTab.PENALTIES -> LeaderboardCategory.PENALTIES
-                        LeagueSubTab.STANDINGS -> LeaderboardCategory.SCORERS
+        when {
+            state.isRefreshing && !state.hasAnyData -> {
+                ChlhlPullToRefreshBox(
+                    isRefreshing = state.isRefreshing,
+                    onRefresh = if (state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS) onSyncStandings else onRefresh,
+                    testTag = "league_pull_to_refresh",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    ScrollableEmptyContainer {
+                        ShimmerListSkeleton(count = 5)
                     }
-                    LeaderboardContent(
-                        category = category,
-                        players = state.leaderboardPlayers(category),
-                        siteBaseUrl = state.preferences.siteBaseUrl,
-                        isRefreshing = state.isRefreshing,
-                        onRefresh = onRefresh,
-                        onPlayerClick = onPlayerClick
-                    )
                 }
+            }
+
+            state.filters.selectedLeagueSubTab == LeagueSubTab.STANDINGS -> {
+                StandingsTableContent(
+                    allDivisionRows = state.filteredStandings,
+                    searchedRows = state.searchedStandings,
+                    searchQuery = state.filters.standingsSearchQuery,
+                    onSearchQueryChange = onStandingsSearchChange,
+                    favoriteTeamIds = state.favoriteTeamIds,
+                    totalFavoriteTeamsCount = state.favoriteTeamIds.size,
+                    siteBaseUrl = state.preferences.siteBaseUrl,
+                    isRefreshing = state.isRefreshing,
+                    onSyncStandings = onSyncStandings,
+                    onToggleFavoriteTeam = onToggleFavoriteTeam,
+                    onOpenFavorites = onOpenFavorites,
+                    onTeamClick = onTeamClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            }
+
+            else -> {
+                val category = when (state.filters.selectedLeagueSubTab) {
+                    LeagueSubTab.SCORERS -> LeaderboardCategory.SCORERS
+                    LeagueSubTab.SNIPERS -> LeaderboardCategory.SNIPERS
+                    LeagueSubTab.ASSISTS -> LeaderboardCategory.ASSISTS
+                    LeagueSubTab.PENALTIES -> LeaderboardCategory.PENALTIES
+                    LeagueSubTab.STANDINGS -> LeaderboardCategory.SCORERS
+                }
+                LeaderboardContent(
+                    category = category,
+                    players = state.leaderboardPlayers(category),
+                    siteBaseUrl = state.preferences.siteBaseUrl,
+                    isRefreshing = state.isRefreshing,
+                    onRefresh = onRefresh,
+                    onPlayerClick = onPlayerClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
             }
         }
     }
@@ -200,7 +212,8 @@ private fun StandingsTableContent(
     onSyncStandings: () -> Unit,
     onToggleFavoriteTeam: (StandingRow) -> Unit,
     onOpenFavorites: () -> Unit,
-    onTeamClick: (String) -> Unit
+    onTeamClick: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val extended = LocalChlhlColors.current
     val horizontalScroll = rememberScrollState()
@@ -238,7 +251,7 @@ private fun StandingsTableContent(
     val bestAttack = allDivisionRows.maxByOrNull { it.goalsFor }
     val bestDefense = allDivisionRows.filter { it.gamesPlayed > 0 }.minByOrNull { it.goalsAgainst }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
         // Pinned real-time team search bar at the top of the Standings screen
         Column(
             modifier = Modifier
@@ -323,24 +336,32 @@ private fun StandingsTableContent(
 
         HorizontalDivider(color = extended.cardBorder)
 
-        if (allDivisionRows.isEmpty()) {
-            EmptyDataCard(
-                title = "Турнирная таблица ЧЛХЛ",
-                description = "Таблица с командами, играми, победами, поражениями и очками загружается с $siteBaseUrl через Jsoup и сохраняется в локальную базу Room.",
-                siteBaseUrl = siteBaseUrl,
-                isRefreshing = isRefreshing,
-                onRefreshClick = onSyncStandings
-            )
-            return
-        }
-
-        LazyColumn(
+        ChlhlPullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onSyncStandings,
+            testTag = "standings_pull_to_refresh",
             modifier = Modifier
-                .fillMaxSize()
-                .testTag("standings_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .weight(1f)
+                .fillMaxWidth()
         ) {
+            if (allDivisionRows.isEmpty()) {
+                ScrollableEmptyContainer {
+                    EmptyDataCard(
+                        title = "Турнирная таблица ЧЛХЛ",
+                        description = "Таблица с командами, играми, победами, поражениями и очками загружается с $siteBaseUrl через Jsoup и сохраняется в локальную базу Room. Потяните экран вниз или нажмите «Обновить».",
+                        siteBaseUrl = siteBaseUrl,
+                        isRefreshing = isRefreshing,
+                        onRefreshClick = onSyncStandings
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("standings_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
             if (leader != null && searchQuery.isBlank()) {
                 item(key = "standings_highlights") {
                     Row(
@@ -631,9 +652,11 @@ private fun StandingsTableContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
+                }
             }
         }
+        }
+    }
     }
 }
 
@@ -727,27 +750,34 @@ private fun LeaderboardContent(
     siteBaseUrl: String,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
-    onPlayerClick: (String) -> Unit
+    onPlayerClick: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    if (players.isEmpty()) {
-        EmptyDataCard(
-            title = "Рейтинг: ${category.titleRu}",
-            description = "Лидеры лиги появятся после загрузки статистики игроков с $siteBaseUrl.",
-            siteBaseUrl = siteBaseUrl,
-            isRefreshing = isRefreshing,
-            onRefreshClick = onRefresh
-        )
-        return
-    }
-
     val extended = LocalChlhlColors.current
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("leaderboard_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ChlhlPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        testTag = "leaderboard_pull_to_refresh",
+        modifier = modifier.fillMaxSize()
     ) {
+        if (players.isEmpty()) {
+            ScrollableEmptyContainer {
+                EmptyDataCard(
+                    title = "Рейтинг: ${category.titleRu}",
+                    description = "Лидеры лиги появятся после загрузки статистики игроков с $siteBaseUrl. Потяните экран вниз или нажмите «Обновить».",
+                    siteBaseUrl = siteBaseUrl,
+                    isRefreshing = isRefreshing,
+                    onRefreshClick = onRefresh
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("leaderboard_list"),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
         itemsIndexed(players.take(50), key = { _, player -> player.id }) { index, player ->
             val rank = index + 1
             val primaryMetric = when (category) {
@@ -809,5 +839,7 @@ private fun LeaderboardContent(
                 }
             }
         }
+        }
+    }
     }
 }

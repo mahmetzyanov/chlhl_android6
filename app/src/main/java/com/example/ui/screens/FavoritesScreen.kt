@@ -35,7 +35,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.HockeyMatch
 import com.example.data.model.StandingRow
 import com.example.data.model.Team
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.SyncErrorBanner
 import com.example.ui.components.TeamLogoBadge
 import com.example.ui.theme.LocalChlhlColors
@@ -71,9 +71,10 @@ fun FavoritesScreen(
     val extended = LocalChlhlColors.current
     val hasFavorites = state.favoriteTeams.isNotEmpty() || state.favoritePlayers.isNotEmpty()
 
-    PullToRefreshBox(
+    ChlhlPullToRefreshBox(
         isRefreshing = state.isRefreshing,
         onRefresh = onRefresh,
+        testTag = "favorites_pull_to_refresh",
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(

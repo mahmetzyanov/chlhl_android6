@@ -52,7 +52,9 @@ import com.example.data.model.Player
 import com.example.data.model.PlayerPosition
 import com.example.data.model.StandingRow
 import com.example.data.model.Team
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.DetailTopAppBar
+import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.TeamLogoBadge
 import com.example.ui.theme.LocalChlhlColors
 import com.example.ui.theme.TabularStatStyle
@@ -64,6 +66,8 @@ fun TeamDetailScreen(
     roster: List<Player>,
     matches: List<HockeyMatch>,
     isFavorite: Boolean,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onBackClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onPlayerClick: (String) -> Unit,
@@ -249,18 +253,27 @@ fun TeamDetailScreen(
                 }
             }
 
-            when (selectedTab) {
-                0 -> TeamRosterTab(roster = roster, onPlayerClick = onPlayerClick)
-                1 -> TeamMatchesTab(
-                    matches = upcoming,
-                    emptyText = "Предстоящих матчей команды пока нет.",
-                    onMatchClick = onMatchClick
-                )
-                2 -> TeamMatchesTab(
-                    matches = results,
-                    emptyText = "Прошедших матчей команды пока нет.",
-                    onMatchClick = onMatchClick
-                )
+            ChlhlPullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                testTag = "team_detail_pull_to_refresh",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (selectedTab) {
+                    0 -> TeamRosterTab(roster = roster, onPlayerClick = onPlayerClick)
+                    1 -> TeamMatchesTab(
+                        matches = upcoming,
+                        emptyText = "Предстоящих матчей команды пока нет.",
+                        onMatchClick = onMatchClick
+                    )
+                    2 -> TeamMatchesTab(
+                        matches = results,
+                        emptyText = "Прошедших матчей команды пока нет.",
+                        onMatchClick = onMatchClick
+                    )
+                }
             }
         }
     }
@@ -273,10 +286,8 @@ private fun TeamRosterTab(
 ) {
     val extended = LocalChlhlColors.current
     if (roster.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
+        ScrollableEmptyContainer(
+            modifier = Modifier.padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -375,10 +386,8 @@ private fun TeamMatchesTab(
     onMatchClick: (String) -> Unit
 ) {
     if (matches.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
+        ScrollableEmptyContainer(
+            modifier = Modifier.padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(

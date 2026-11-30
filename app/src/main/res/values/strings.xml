@@ -24,4 +24,7 @@
     <string name="tab_results">Результаты</string>
     <string name="source_site">www.chlhl.ru</string>
     <string name="sync_never">Ещё не обновлялось</string>
+    <string name="pull_to_refresh_hint">Потяните вниз для обновления</string>
+    <string name="sync_completed_message">Данные ЧЛХЛ обновлены</string>
+    <string name="sync_standings_completed_message">Турнирная таблица обновлена</string>
 </resources>

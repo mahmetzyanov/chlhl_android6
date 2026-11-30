@@ -55,8 +55,10 @@ import com.example.data.model.HockeyMatch
 import com.example.data.model.MatchEvent
 import com.example.data.model.MatchEventType
 import com.example.data.model.MatchStatus
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.DetailTopAppBar
 import com.example.ui.components.MatchStatusChip
+import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.TeamLogoBadge
 import com.example.ui.components.openArenaOnMap
 import com.example.ui.theme.LocalChlhlColors
@@ -67,6 +69,7 @@ import com.example.ui.theme.TabularTimeStyle
 @Composable
 fun MatchDetailScreen(
     match: HockeyMatch?,
+    isRefreshing: Boolean = false,
     onBackClick: () -> Unit,
     onRefreshDetail: (HockeyMatch) -> Unit,
     onTeamClick: (String) -> Unit,
@@ -92,30 +95,30 @@ fun MatchDetailScreen(
             )
         }
     ) { innerPadding ->
-        if (match == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Матч не найден в локальном кэше",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            return@Scaffold
-        }
-
-        LazyColumn(
+        ChlhlPullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { match?.let(onRefreshDetail) },
+            testTag = "match_detail_pull_to_refresh",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .testTag("match_detail_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (match == null) {
+                ScrollableEmptyContainer(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Матч не найден в локальном кэше",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("match_detail_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
             item(key = "scoreboard") {
                 Card(
                     shape = MaterialTheme.shapes.large,
@@ -351,6 +354,8 @@ fun MatchDetailScreen(
                         onPlayerClick = { event.primaryPlayerId?.let(onPlayerClick) }
                     )
                 }
+            }
+        }
             }
         }
     }

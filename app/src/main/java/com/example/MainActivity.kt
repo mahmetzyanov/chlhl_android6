@@ -32,9 +32,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -134,10 +138,21 @@ private fun ChlhlAppShell(
     isDarkTheme: Boolean
 ) {
     val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val syncUiState by syncViewModel.uiState.collectAsStateWithLifecycle()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+
+    LaunchedEffect(viewModel) {
+        viewModel.refreshEvents.collect { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
 
     val topDestinations = listOf(
         TopLevelDestination(
@@ -238,6 +253,7 @@ private fun ChlhlAppShell(
             Scaffold(
                 modifier = Modifier.weight(1f),
                 contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
                     if (isTopLevel) {
                         ChlhlTopAppBar(
@@ -336,7 +352,7 @@ private fun ChlhlAppShell(
                                 onSelectSubTab = viewModel::selectLeagueSubTab,
                                 onStandingsSearchChange = viewModel::updateStandingsSearch,
                                 onRefresh = viewModel::refreshNow,
-                                onSyncStandings = syncViewModel::syncStandingsOnly,
+                                onSyncStandings = viewModel::refreshStandings,
                                 onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
                                 onOpenFavorites = { navigateTopLevel(FavoritesRoute) },
                                 onTeamClick = { teamId ->
@@ -390,6 +406,7 @@ private fun ChlhlAppShell(
                             val match = uiState.matches.firstOrNull { it.id == route.matchId }
                             MatchDetailScreen(
                                 match = match,
+                                isRefreshing = uiState.isDetailRefreshing,
                                 onBackClick = { navController.popBackStack() },
                                 onRefreshDetail = viewModel::refreshMatchDetail,
                                 onTeamClick = { teamId ->
@@ -416,6 +433,8 @@ private fun ChlhlAppShell(
                                 roster = roster,
                                 matches = teamMatches,
                                 isFavorite = route.teamId in uiState.favoriteTeamIds,
+                                isRefreshing = uiState.isRefreshing,
+                                onRefresh = viewModel::refreshNow,
                                 onBackClick = { navController.popBackStack() },
                                 onToggleFavorite = { viewModel.toggleFavoriteTeam(route.teamId) },
                                 onPlayerClick = { playerId ->
@@ -433,6 +452,7 @@ private fun ChlhlAppShell(
                             PlayerDetailScreen(
                                 player = player,
                                 isFavorite = route.playerId in uiState.preferences.favoritePlayerIds,
+                                isRefreshing = uiState.isDetailRefreshing,
                                 onBackClick = { navController.popBackStack() },
                                 onToggleFavorite = { viewModel.toggleFavoritePlayer(route.playerId) },
                                 onRefreshDetail = viewModel::refreshPlayerDetail,

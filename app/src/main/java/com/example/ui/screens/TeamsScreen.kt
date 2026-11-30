@@ -43,7 +43,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Team
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
+import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.ShimmerListSkeleton
 import com.example.ui.components.SyncErrorBanner
 import com.example.ui.components.TeamLogoBadge
@@ -91,12 +92,7 @@ fun TeamsScreen(
         state.filters.selectedTeamDivisionId != null ||
         state.filters.onlyFavoriteTeamsInDirectory
 
-    PullToRefreshBox(
-        isRefreshing = state.isRefreshing,
-        onRefresh = onRefresh,
-        modifier = modifier.fillMaxSize()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
             SyncErrorBanner(
                 syncState = state.syncState,
                 lastSyncMillis = state.preferences.lastSyncMillis,
@@ -227,54 +223,68 @@ fun TeamsScreen(
 
             HorizontalDivider(color = extended.cardBorder)
 
-            when {
-                state.isRefreshing && allTeams.isEmpty() -> {
-                    ShimmerListSkeleton(count = 5)
-                }
+            ChlhlPullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = onRefresh,
+                testTag = "teams_pull_to_refresh",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when {
+                    state.isRefreshing && allTeams.isEmpty() -> {
+                        ScrollableEmptyContainer {
+                            ShimmerListSkeleton(count = 5)
+                        }
+                    }
 
-                allTeams.isEmpty() -> {
-                    EmptyDataCard(
-                        title = "Команды ЧЛХЛ",
-                        description = "Список команд с полной статистикой (игры, победы, шайбы, очки, форма и расписание) загружается с ${state.preferences.siteBaseUrl} и сохраняется в локальную базу Room.",
-                        siteBaseUrl = state.preferences.siteBaseUrl,
-                        isRefreshing = state.isRefreshing,
-                        onRefreshClick = onRefresh
-                    )
-                }
+                    allTeams.isEmpty() -> {
+                        ScrollableEmptyContainer {
+                            EmptyDataCard(
+                                title = "Команды ЧЛХЛ",
+                                description = "Список команд с полной статистикой (игры, победы, шайбы, очки, форма и расписание) загружается с ${state.preferences.siteBaseUrl} и сохраняется в локальную базу Room. Потяните экран вниз или нажмите «Обновить».",
+                                siteBaseUrl = state.preferences.siteBaseUrl,
+                                isRefreshing = state.isRefreshing,
+                                onRefreshClick = onRefresh
+                            )
+                        }
+                    }
 
-                filteredTeams.isEmpty() -> {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, extended.cardBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Команды по выбранным условиям не найдены",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Попробуйте изменить поисковый запрос, выбрать другой дивизион или сбросить фильтры.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedButton(
-                                onClick = onClearFilters,
-                                modifier = Modifier.height(48.dp)
+                    filteredTeams.isEmpty() -> {
+                        ScrollableEmptyContainer {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, extended.cardBorder)
                             ) {
-                                Text("Сбросить фильтры")
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Команды по выбранным условиям не найдены",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Попробуйте изменить поисковый запрос, выбрать другой дивизион или сбросить фильтры.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(
+                                        onClick = onClearFilters,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Сбросить фильтры")
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
                 else -> {
                     val topPointsTeam = filteredTeams.maxByOrNull { it.points }

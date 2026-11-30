@@ -42,8 +42,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.Player
 import com.example.data.model.PlayerPosition
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.DetailTopAppBar
 import com.example.ui.components.PositionBadge
+import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.StatPill
 import com.example.ui.theme.LocalChlhlColors
 import com.example.ui.theme.TabularStatStyle
@@ -53,6 +55,7 @@ import java.util.Locale
 fun PlayerDetailScreen(
     player: Player?,
     isFavorite: Boolean,
+    isRefreshing: Boolean = false,
     onBackClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRefreshDetail: (Player) -> Unit,
@@ -97,30 +100,30 @@ fun PlayerDetailScreen(
             )
         }
     ) { innerPadding ->
-        if (player == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Профиль игрока не найден в кэше",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            return@Scaffold
-        }
-
-        LazyColumn(
+        ChlhlPullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { player?.let(onRefreshDetail) },
+            testTag = "player_detail_pull_to_refresh",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .testTag("player_detail_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (player == null) {
+                ScrollableEmptyContainer(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Профиль игрока не найден в кэше",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("player_detail_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
             item(key = "header") {
                 Card(
                     shape = MaterialTheme.shapes.large,
@@ -475,6 +478,8 @@ fun PlayerDetailScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

@@ -32,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +46,7 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.model.Player
 import com.example.data.model.PlayerPosition
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
 import com.example.ui.components.PositionBadge
 import com.example.ui.components.ShimmerListSkeleton
@@ -69,9 +69,10 @@ fun PlayersScreen(
 ) {
     val players = state.filteredPlayers
 
-    PullToRefreshBox(
+    ChlhlPullToRefreshBox(
         isRefreshing = state.isRefreshing,
         onRefresh = onRefresh,
+        testTag = "players_pull_to_refresh",
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(

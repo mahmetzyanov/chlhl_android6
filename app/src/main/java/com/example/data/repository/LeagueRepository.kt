@@ -153,18 +153,36 @@ class LeagueRepository(
         )
     }
 
-    suspend fun refreshMatchDetail(match: HockeyMatch) {
-        if (match.sourceUrl.isBlank()) return
-        scraperService.fetchMatchDetail(match).onSuccess { updated ->
-            dao.upsertMatch(updated.toEntity())
+    suspend fun refreshMatchDetail(match: HockeyMatch): Result<Unit> {
+        if (match.sourceUrl.isBlank()) {
+            return syncMatchesOnly().map { Unit }
         }
+        return scraperService.fetchMatchDetail(match).fold(
+            onSuccess = { updated ->
+                dao.upsertMatch(updated.toEntity())
+                Result.success(Unit)
+            },
+            onFailure = { error ->
+                val prefs = preferencesRepository.currentPreferences()
+                Result.failure(IllegalStateException(formatUserError(error, prefs.siteBaseUrl), error))
+            }
+        )
     }
 
-    suspend fun refreshPlayerDetail(player: Player) {
-        if (player.sourceUrl.isBlank()) return
-        scraperService.fetchPlayerDetail(player).onSuccess { updated ->
-            dao.upsertPlayer(updated.toEntity())
+    suspend fun refreshPlayerDetail(player: Player): Result<Unit> {
+        if (player.sourceUrl.isBlank()) {
+            return syncPlayersOnly().map { Unit }
         }
+        return scraperService.fetchPlayerDetail(player).fold(
+            onSuccess = { updated ->
+                dao.upsertPlayer(updated.toEntity())
+                Result.success(Unit)
+            },
+            onFailure = { error ->
+                val prefs = preferencesRepository.currentPreferences()
+                Result.failure(IllegalStateException(formatUserError(error, prefs.siteBaseUrl), error))
+            }
+        )
     }
 
     suspend fun toggleFavoriteTeam(

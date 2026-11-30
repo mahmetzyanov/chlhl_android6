@@ -44,7 +44,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.HockeyMatch
 import com.example.data.model.MatchStatus
+import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
 import com.example.ui.components.MatchStatusChip
 import com.example.ui.components.ShimmerListSkeleton
@@ -95,9 +95,10 @@ fun MatchesScreen(
         state.filters.matchSearchQuery.isNotBlank() ||
         state.filters.onlyFavoriteTeamsInMatches
 
-    PullToRefreshBox(
+    ChlhlPullToRefreshBox(
         isRefreshing = state.isRefreshing,
         onRefresh = onRefresh,
+        testTag = "matches_pull_to_refresh",
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
