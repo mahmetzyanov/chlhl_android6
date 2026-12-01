@@ -27,9 +27,17 @@ interface ChlhlScraperService {
     suspend fun fetchPlayerDetail(player: Player): Result<Player>
 }
 
+private data class CrawledDivisionData(
+    val divisions: List<Division>,
+    val standings: List<StandingRow>,
+    val matches: List<HockeyMatch>,
+    val players: List<Player>
+)
+
 /**
  * Сервис парсинга актуальных данных матчей, турнирных таблиц, составов и статистики игроков
  * с сайта www.chlhl.ru на базе OkHttp + Jsoup.
+ * Поддерживает двухэтапный обход всех дивизионов ЧЛХЛ (главная -> разделы/меню/select -> страницы дивизионов).
  */
 class ChlhlJsoupService(
     private val parser: ChlhlHtmlParser = ChlhlHtmlParser(),
@@ -59,19 +67,21 @@ class ChlhlJsoupService(
         standingsList.addAll(homeStandings)
         playersList.addAll(parser.parsePlayersList(homeHtml, resolvedBase))
 
-        // 2. Параллельная загрузка основных разделов (календарь, таблицы, статистика игроков, команды)
+        // 2. Параллельная загрузка всех дивизионов, календаря, статистики игроков и составов команд
         coroutineScope {
             val matchesDeferred = async { fetchMatchesFromCandidates(resolvedBase, discovered.calendarUrls) }
-            val standingsDeferred = async { fetchStandingsFromCandidates(resolvedBase, discovered.standingsUrls) }
+            val divisionCrawlDeferred = async { crawlAllStandingsAndDivisionPages(resolvedBase, discovered) }
             val playersDeferred = async { fetchPlayersFromCandidates(resolvedBase, discovered.playersUrls) }
             val teamRosterPlayersDeferred = async {
                 fetchTeamRosterPlayers(resolvedBase, homeHtml, discovered.teamsUrls)
             }
 
             matchesList.addAll(matchesDeferred.await())
-            val (divs, rows) = standingsDeferred.await()
-            divs.forEach { divisionsMap[it.id] = it }
-            standingsList.addAll(rows)
+            val crawled = divisionCrawlDeferred.await()
+            crawled.divisions.forEach { divisionsMap[it.id] = it }
+            standingsList.addAll(crawled.standings)
+            matchesList.addAll(crawled.matches)
+            playersList.addAll(crawled.players)
             playersList.addAll(playersDeferred.await())
             playersList.addAll(teamRosterPlayersDeferred.await())
         }
@@ -81,11 +91,19 @@ class ChlhlJsoupService(
         val uniquePlayers = mergePlayersById(playersList)
 
         uniqueMatches.forEach { m ->
-            divisionsMap.putIfAbsent(m.divisionId, Division(id = m.divisionId, name = m.divisionName))
+            if (!ChlhlSiteConfig.isGenericDivisionName(m.divisionName)) {
+                divisionsMap.putIfAbsent(m.divisionId, Division(id = m.divisionId, name = m.divisionName))
+            }
         }
-        val teams = parser.buildTeamsFromStandingsAndMatches(uniqueStandings, uniqueMatches)
 
-        if (uniqueMatches.isEmpty() && uniqueStandings.isEmpty() && uniquePlayers.isEmpty()) {
+        val (finalDivisions, cleanedStandings) = parser.reconcileOfficialDivisions(
+            discoveredDivisions = divisionsMap.values.toList(),
+            standings = uniqueStandings,
+            includeAllOfficialDivisions = true
+        )
+        val teams = parser.buildTeamsFromStandingsAndMatches(cleanedStandings, uniqueMatches)
+
+        if (uniqueMatches.isEmpty() && cleanedStandings.isEmpty() && uniquePlayers.isEmpty()) {
             return@withContext Result.failure(
                 IOException("Сайт $resolvedBase ответил, но таблицы матчей и статистики не обнаружены")
             )
@@ -93,9 +111,9 @@ class ChlhlJsoupService(
 
         Result.success(
             LeagueDataset(
-                divisions = divisionsMap.values.toList(),
+                divisions = finalDivisions,
                 teams = teams,
-                standings = uniqueStandings,
+                standings = cleanedStandings,
                 matches = uniqueMatches,
                 players = uniquePlayers
             )
@@ -115,6 +133,11 @@ class ChlhlJsoupService(
         val collected = mutableListOf<HockeyMatch>()
         collected.addAll(parser.parseMatches(homeHtml, resolvedBase))
         collected.addAll(fetchMatchesFromCandidates(resolvedBase, discovered.calendarUrls))
+
+        if (discovered.divisionLinks.isNotEmpty()) {
+            val crawled = crawlDivisionPagesOnly(discovered.divisionLinks)
+            collected.addAll(crawled.matches)
+        }
 
         val unique = collected.distinctBy { it.id }
         if (unique.isEmpty()) {
@@ -142,15 +165,20 @@ class ChlhlJsoupService(
             homeDivs.forEach { divisionsMap[it.id] = it }
             rows.addAll(homeRows)
 
-            val (pageDivs, pageRows) = fetchStandingsFromCandidates(resolvedBase, discovered.standingsUrls)
-            pageDivs.forEach { divisionsMap[it.id] = it }
-            rows.addAll(pageRows)
+            val crawled = crawlAllStandingsAndDivisionPages(resolvedBase, discovered)
+            crawled.divisions.forEach { divisionsMap[it.id] = it }
+            rows.addAll(crawled.standings)
 
             val uniqueRows = rows.distinctBy { it.id }
-            if (uniqueRows.isEmpty()) {
+            val (finalDivisions, cleanedRows) = parser.reconcileOfficialDivisions(
+                discoveredDivisions = divisionsMap.values.toList(),
+                standings = uniqueRows,
+                includeAllOfficialDivisions = true
+            )
+            if (cleanedRows.isEmpty()) {
                 Result.failure(IOException("На сайте $resolvedBase не удалось найти турнирную таблицу"))
             } else {
-                Result.success(divisionsMap.values.toList() to uniqueRows)
+                Result.success(finalDivisions to cleanedRows)
             }
         }
 
@@ -191,37 +219,144 @@ class ChlhlJsoupService(
         }
     }
 
-    private fun fetchMatchesFromCandidates(resolvedBase: String, discoveredUrls: List<String>): List<HockeyMatch> {
-        val urls = (discoveredUrls + ChlhlSiteConfig.CALENDAR_PATH_CANDIDATES.map { "$resolvedBase$it" }).distinct()
-        for (url in urls) {
-            val html = fetchHtml(url).getOrNull() ?: continue
-            val parsed = parser.parseMatches(html, url)
-            if (parsed.isNotEmpty()) return parsed
+    /**
+     * Двухэтапный обход турнирных таблиц:
+     * 1) Загружает индексные страницы таблиц и ищет на них ссылки/вкладки/select всех дивизионов.
+     * 2) Параллельно загружает каждую обнаруженную страницу дивизиона, передавая её название парсеру.
+     */
+    private suspend fun crawlAllStandingsAndDivisionPages(
+        resolvedBase: String,
+        discovered: DiscoveredLinks
+    ): CrawledDivisionData = coroutineScope {
+        val visited = mutableSetOf(resolvedBase, resolvedBase.trimEnd('/'), "$resolvedBase/")
+        val divisionLinksByUrl = linkedMapOf<String, String>()
+        discovered.divisionLinks.forEach { link ->
+            divisionLinksByUrl.putIfAbsent(link.url, link.name)
         }
-        return emptyList()
+
+        val divisions = linkedMapOf<String, Division>()
+        val standings = mutableListOf<StandingRow>()
+        val matches = mutableListOf<HockeyMatch>()
+        val players = mutableListOf<Player>()
+
+        val indexCandidates = (discovered.standingsUrls + ChlhlSiteConfig.STANDINGS_PATH_CANDIDATES.map { "$resolvedBase$it" })
+            .distinct()
+            .filter { it !in visited && it !in divisionLinksByUrl }
+            .take(8)
+
+        val semaphore = Semaphore(permits = 4)
+        val hop1Results = indexCandidates.map { url ->
+            visited.add(url)
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val html = fetchHtml(url).getOrNull() ?: return@withPermit null
+                    url to html
+                }
+            }
+        }.awaitAll().filterNotNull()
+
+        hop1Results.forEach { (url, html) ->
+            val (pageDivs, pageRows) = parser.parseStandings(html, url)
+            pageDivs.forEach { divisions[it.id] = it }
+            standings.addAll(pageRows)
+            matches.addAll(parser.parseMatches(html, url))
+            players.addAll(parser.parsePlayersList(html, url))
+
+            parser.discoverDivisionLinks(html, url).forEach { link ->
+                divisionLinksByUrl.putIfAbsent(link.url, link.name)
+            }
+        }
+
+        val pendingDivisionLinks = divisionLinksByUrl.entries
+            .filter { (url, _) -> url !in visited }
+            .take(16)
+            .map { (url, name) -> DivisionLink(url = url, name = name) }
+
+        if (pendingDivisionLinks.isNotEmpty()) {
+            val hop2Data = crawlDivisionPagesOnly(pendingDivisionLinks)
+            hop2Data.divisions.forEach { divisions[it.id] = it }
+            standings.addAll(hop2Data.standings)
+            matches.addAll(hop2Data.matches)
+            players.addAll(hop2Data.players)
+        }
+
+        CrawledDivisionData(
+            divisions = divisions.values.toList(),
+            standings = standings,
+            matches = matches,
+            players = players
+        )
     }
 
-    private fun fetchStandingsFromCandidates(
+    private suspend fun crawlDivisionPagesOnly(links: List<DivisionLink>): CrawledDivisionData = coroutineScope {
+        val semaphore = Semaphore(permits = 4)
+        val pages = links.distinctBy { it.url }.take(16).map { link ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val html = fetchHtml(link.url).getOrNull() ?: return@withPermit null
+                    link to html
+                }
+            }
+        }.awaitAll().filterNotNull()
+
+        val divisions = linkedMapOf<String, Division>()
+        val standings = mutableListOf<StandingRow>()
+        val matches = mutableListOf<HockeyMatch>()
+        val players = mutableListOf<Player>()
+
+        pages.forEach { (link, html) ->
+            val (divs, rows) = parser.parseStandings(html, link.url, defaultDivisionName = link.name)
+            divs.forEach { divisions[it.id] = it }
+            standings.addAll(rows)
+            matches.addAll(parser.parseMatches(html, link.url, defaultDivision = link.name))
+            players.addAll(parser.parsePlayersList(html, link.url, defaultDivisionName = link.name))
+        }
+
+        CrawledDivisionData(
+            divisions = divisions.values.toList(),
+            standings = standings,
+            matches = matches,
+            players = players
+        )
+    }
+
+    private suspend fun fetchMatchesFromCandidates(
         resolvedBase: String,
         discoveredUrls: List<String>
-    ): Pair<List<Division>, List<StandingRow>> {
-        val urls = (discoveredUrls + ChlhlSiteConfig.STANDINGS_PATH_CANDIDATES.map { "$resolvedBase$it" }).distinct()
-        for (url in urls) {
-            val html = fetchHtml(url).getOrNull() ?: continue
-            val result = parser.parseStandings(html, url)
-            if (result.second.isNotEmpty()) return result
-        }
-        return emptyList<Division>() to emptyList()
+    ): List<HockeyMatch> = coroutineScope {
+        val urls = (discoveredUrls + ChlhlSiteConfig.CALENDAR_PATH_CANDIDATES.map { "$resolvedBase$it" })
+            .distinct()
+            .take(8)
+        val semaphore = Semaphore(permits = 4)
+        urls.map { url ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val html = fetchHtml(url).getOrNull() ?: return@withPermit emptyList()
+                    val defaultDiv = ChlhlSiteConfig.matchCanonicalDivisionName(url) ?: "ЧЛХЛ"
+                    parser.parseMatches(html, url, defaultDivision = defaultDiv)
+                }
+            }
+        }.awaitAll().flatten().distinctBy { it.id }
     }
 
-    private fun fetchPlayersFromCandidates(resolvedBase: String, discoveredUrls: List<String>): List<Player> {
-        val urls = (discoveredUrls + ChlhlSiteConfig.PLAYERS_PATH_CANDIDATES.map { "$resolvedBase$it" }).distinct()
-        for (url in urls) {
-            val html = fetchHtml(url).getOrNull() ?: continue
-            val parsed = parser.parsePlayersList(html, url)
-            if (parsed.isNotEmpty()) return parsed
-        }
-        return emptyList()
+    private suspend fun fetchPlayersFromCandidates(
+        resolvedBase: String,
+        discoveredUrls: List<String>
+    ): List<Player> = coroutineScope {
+        val urls = (discoveredUrls + ChlhlSiteConfig.PLAYERS_PATH_CANDIDATES.map { "$resolvedBase$it" })
+            .distinct()
+            .take(8)
+        val semaphore = Semaphore(permits = 4)
+        val results = urls.map { url ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val html = fetchHtml(url).getOrNull() ?: return@withPermit emptyList()
+                    val defaultDiv = ChlhlSiteConfig.matchCanonicalDivisionName(url) ?: "ЧЛХЛ"
+                    parser.parsePlayersList(html, url, defaultDivisionName = defaultDiv)
+                }
+            }
+        }.awaitAll().flatten()
+        mergePlayersById(results)
     }
 
     private suspend fun fetchTeamRosterPlayers(

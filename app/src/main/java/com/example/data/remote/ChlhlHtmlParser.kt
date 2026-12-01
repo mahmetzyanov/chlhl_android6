@@ -15,6 +15,7 @@ import com.example.data.model.StandingRow
 import com.example.data.model.StickHand
 import com.example.data.model.Team
 import com.example.data.repository.CachePolicy
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -24,11 +25,17 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+data class DivisionLink(
+    val url: String,
+    val name: String
+)
+
 data class DiscoveredLinks(
     val calendarUrls: List<String> = emptyList(),
     val standingsUrls: List<String> = emptyList(),
     val teamsUrls: List<String> = emptyList(),
-    val playersUrls: List<String> = emptyList()
+    val playersUrls: List<String> = emptyList(),
+    val divisionLinks: List<DivisionLink> = emptyList()
 )
 
 class ChlhlHtmlParser {
@@ -50,10 +57,20 @@ class ChlhlHtmlParser {
         val standings = linkedSetOf<String>()
         val teams = linkedSetOf<String>()
         val players = linkedSetOf<String>()
+        val divisionLinks = discoverDivisionLinks(doc, baseUrl)
+        val baseHost = baseUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
 
         doc.select("a[href]").forEach { anchor ->
+            val rawHref = anchor.attr("href").trim()
+            if (rawHref.isBlank() || rawHref.startsWith("#") ||
+                rawHref.startsWith("mailto:", ignoreCase = true) ||
+                rawHref.startsWith("tel:", ignoreCase = true) ||
+                rawHref.startsWith("javascript:", ignoreCase = true)
+            ) {
+                return@forEach
+            }
             val href = anchor.absUrl("href").trim()
-            if (href.isBlank() || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("javascript:")) {
+            if (href.isBlank() || !isSameHostOrUnchecked(href, baseHost)) {
                 return@forEach
             }
             val combined = "${anchor.text()} $href".lowercase(Locale.ROOT)
@@ -71,11 +88,133 @@ class ChlhlHtmlParser {
             }
         }
 
+        divisionLinks.forEach { standings.add(it.url) }
+
         return DiscoveredLinks(
-            calendarUrls = calendar.take(4),
-            standingsUrls = standings.take(4),
-            teamsUrls = teams.take(4),
-            playersUrls = players.take(4)
+            calendarUrls = calendar.take(12),
+            standingsUrls = standings.take(20),
+            teamsUrls = teams.take(12),
+            playersUrls = players.take(12),
+            divisionLinks = divisionLinks.take(24)
+        )
+    }
+
+    fun discoverDivisionLinks(html: String, baseUrl: String): List<DivisionLink> {
+        val doc = Jsoup.parse(html, baseUrl)
+        return discoverDivisionLinks(doc, baseUrl)
+    }
+
+    private fun discoverDivisionLinks(doc: Document, baseUrl: String): List<DivisionLink> {
+        val byUrl = linkedMapOf<String, DivisionLink>()
+        val baseHost = baseUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+        val nonDivisionNavTexts = setOf(
+            "главная", "новости", "контакты", "фото", "видео", "документы", "регламент",
+            "правила", "календарь", "расписание", "игроки", "команды", "таблица",
+            "турнирная таблица", "турнирные таблицы", "статистика", "бомбардиры",
+            "снайперы", "ассистенты", "штрафники", "вратари", "арены", "катки", "архив",
+            "все дивизионы", "все", "показать все"
+        )
+
+        fun addCandidate(rawUrl: String, rawLabel: String, requireCanonical: Boolean = false) {
+            val resolved = resolveUrl(baseUrl, rawUrl) ?: return
+            if (!isSameHostOrUnchecked(resolved, baseHost)) return
+            val labelText = rawLabel.replace(Regex("""\s+"""), " ").trim()
+            if (labelText.length !in 2..50) return
+            val lowerLabel = labelText.lowercase(Locale.ROOT)
+            if (lowerLabel in nonDivisionNavTexts) return
+
+            val canonical = ChlhlSiteConfig.matchCanonicalDivisionName(labelText)
+                ?: ChlhlSiteConfig.matchCanonicalDivisionName(resolved)
+            val resolvedName = canonical ?: if (!requireCanonical) labelText else return
+            byUrl.putIfAbsent(resolved, DivisionLink(url = resolved, name = resolvedName))
+        }
+
+        // 1. Обычные ссылки <a href="..."> (меню, выпадающие списки, переключатели дивизионов)
+        doc.select("a[href]").forEach { anchor ->
+            val rawHref = anchor.attr("href").trim()
+            if (rawHref.isBlank() || rawHref.startsWith("#") ||
+                rawHref.startsWith("mailto:", ignoreCase = true) ||
+                rawHref.startsWith("tel:", ignoreCase = true) ||
+                rawHref.startsWith("javascript:", ignoreCase = true)
+            ) {
+                return@forEach
+            }
+            val absHref = anchor.absUrl("href").trim().ifBlank { rawHref }
+            val text = anchor.text().trim()
+            val canonical = ChlhlSiteConfig.matchCanonicalDivisionName(text)
+            if (canonical != null) {
+                addCandidate(absHref, canonical, requireCanonical = false)
+            } else {
+                val lowerHref = absHref.lowercase(Locale.ROOT)
+                val looksLikeDivisionUrl = lowerHref.contains("division") ||
+                    lowerHref.contains("div=") ||
+                    lowerHref.contains("div_id=") ||
+                    lowerHref.contains("tournament") ||
+                    lowerHref.contains("turnir") ||
+                    lowerHref.contains("group=") ||
+                    lowerHref.contains("league=")
+                if (looksLikeDivisionUrl && text.length in 2..40) {
+                    addCandidate(absHref, text, requireCanonical = false)
+                }
+            }
+        }
+
+        // 2. Выпадающие списки <select><option> (URL в value либо GET-параметр формы)
+        doc.select("select").forEach { select ->
+            val selectMeta = "${select.attr("name")} ${select.attr("id")} ${select.className()}".lowercase(Locale.ROOT)
+            val options = select.select("option")
+            val canonicalMatches = options.count { ChlhlSiteConfig.matchCanonicalDivisionName(it.text()) != null }
+            val isDivisionSelect = canonicalMatches >= 2 ||
+                selectMeta.contains("div") ||
+                selectMeta.contains("turnir") ||
+                selectMeta.contains("tournament") ||
+                selectMeta.contains("league") ||
+                selectMeta.contains("group")
+            if (!isDivisionSelect) return@forEach
+
+            val selectName = select.attr("name").trim()
+            val formAction = select.parents().firstOrNull { it.tagName() == "form" }
+                ?.absUrl("action")?.ifBlank { null }
+                ?: baseUrl
+
+            options.forEach { option ->
+                val optValue = option.attr("value").trim()
+                val optText = option.text().trim()
+                if (optValue.isBlank() || optValue == "0" || optValue == "#") return@forEach
+                val resolvedUrl = when {
+                    optValue.startsWith("http://", ignoreCase = true) ||
+                        optValue.startsWith("https://", ignoreCase = true) ||
+                        optValue.startsWith("/") ||
+                        optValue.startsWith("?") ||
+                        optValue.contains(".php", ignoreCase = true) ||
+                        optValue.contains(".html", ignoreCase = true) -> resolveUrl(baseUrl, optValue)
+                    selectName.isNotBlank() -> buildUrlWithQueryParam(formAction, selectName, optValue)
+                    else -> null
+                } ?: return@forEach
+                addCandidate(resolvedUrl, optText, requireCanonical = canonicalMatches > 0 && ChlhlSiteConfig.matchCanonicalDivisionName(optText) == null)
+            }
+        }
+
+        // 3. Кнопки и вкладки с data-url / data-href / data-ajax / onclick
+        val onclickUrlRegex = Regex("""(?:location(?:\.href)?\s*=\s*|window\.open\(\s*)['"]([^'"]+)['"]""")
+        doc.select("[data-url], [data-href], [data-ajax], [onclick]").forEach { el ->
+            val label = el.text().trim()
+            if (ChlhlSiteConfig.matchCanonicalDivisionName(label) == null) return@forEach
+            val candidateUrl = el.attr("data-url").ifBlank {
+                el.attr("data-href").ifBlank {
+                    el.attr("data-ajax").ifBlank {
+                        onclickUrlRegex.find(el.attr("onclick"))?.groupValues?.getOrNull(1).orEmpty()
+                    }
+                }
+            }
+            if (candidateUrl.isNotBlank()) {
+                addCandidate(candidateUrl, label, requireCanonical = true)
+            }
+        }
+
+        return byUrl.values.sortedWith(
+            compareBy<DivisionLink> { ChlhlSiteConfig.divisionSortOrder(it.name) }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
         )
     }
 
@@ -125,8 +264,9 @@ class ChlhlHtmlParser {
         val awayName = awayEl?.text()?.trim().orEmpty()
         if (homeName.isBlank() || awayName.isBlank()) return null
 
-        val divisionName = element.selectFirst(ChlhlSiteConfig.Selectors.MATCH_DIVISION)
+        val rawDivision = element.selectFirst(ChlhlSiteConfig.Selectors.MATCH_DIVISION)
             ?.text()?.trim()?.ifBlank { null } ?: defaultDivision
+        val divisionName = ChlhlSiteConfig.normalizeDivisionName(rawDivision)
         val dateText = element.selectFirst(ChlhlSiteConfig.Selectors.MATCH_DATE)?.text()?.trim().orEmpty()
         val timeText = element.selectFirst(ChlhlSiteConfig.Selectors.MATCH_TIME)?.text()?.trim().orEmpty()
         val combinedDateTime = "$dateText $timeText ${element.text()}"
@@ -191,7 +331,8 @@ class ChlhlHtmlParser {
         val dateRaw = cellByKeyword("дата", "день")
         val timeRaw = cellByKeyword("время", "начал")
         val arenaRaw = cellByKeyword("арена", "каток", "место", "лед")
-        val divisionRaw = cellByKeyword("дивизион", "лига").ifBlank { defaultDivision }
+        val rawDivision = cellByKeyword("дивизион", "лига").ifBlank { defaultDivision }
+        val divisionRaw = ChlhlSiteConfig.normalizeDivisionName(rawDivision)
         val scoreRaw = cellByKeyword("счёт", "счет", "результат")
 
         var homeName = cellByKeyword("хозяева", "команда 1")
@@ -302,20 +443,63 @@ class ChlhlHtmlParser {
         return events
     }
 
-    fun parseStandings(html: String, baseUrl: String): Pair<List<Division>, List<StandingRow>> {
+    fun parseStandings(
+        html: String,
+        baseUrl: String,
+        defaultDivisionName: String? = null
+    ): Pair<List<Division>, List<StandingRow>> {
         val doc = Jsoup.parse(html, baseUrl)
         val divisions = linkedMapOf<String, Division>()
         val standings = mutableListOf<StandingRow>()
+        val tabLabelsById = extractTabLabelsById(doc)
+        val orderedTabLabels = extractOrderedDivisionTabLabels(doc)
 
-        doc.select(ChlhlSiteConfig.Selectors.STANDINGS_TABLE).forEachIndexed { tableIdx, table ->
-            val headers = table.select("thead th, tr:first-child th").map { it.text().trim().lowercase(Locale.ROOT) }
-            val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") }
-            val pointsIdx = headers.indexOfFirst { it == "о" || it.contains("очк") }
-            if (teamIdx == -1 || pointsIdx == -1) return@forEachIndexed
+        data class MatchedStandingsTable(
+            val table: Element,
+            val headers: List<String>,
+            val teamIdx: Int,
+            val pointsIdx: Int,
+            val headerFromBodyFirstRow: Boolean
+        )
 
-            val divisionName = table.attr("data-division").ifBlank {
-                findNearestHeading(table) ?: "Дивизион ${tableIdx + 1}"
+        val matchedTables = doc.select(ChlhlSiteConfig.Selectors.STANDINGS_TABLE).mapNotNull { table ->
+            val thHeaders = table.select("thead th, tr:first-child th").map { it.text().trim().lowercase(Locale.ROOT) }
+            val usedFirstRowTd = thHeaders.isEmpty()
+            val headers = if (usedFirstRowTd) {
+                table.select("tr:first-child td").map { it.text().trim().lowercase(Locale.ROOT) }
+            } else {
+                thHeaders
             }
+            val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") || it.contains("назван") }
+            val pointsIdx = headers.indexOfFirst {
+                it == "о" || it == "оч" || it == "pts" || it.contains("очк")
+            }
+            if (teamIdx == -1 || pointsIdx == -1) return@mapNotNull null
+            MatchedStandingsTable(
+                table = table,
+                headers = headers,
+                teamIdx = teamIdx,
+                pointsIdx = pointsIdx,
+                headerFromBodyFirstRow = usedFirstRowTd
+            )
+        }
+
+        matchedTables.forEachIndexed { tableIdx, matched ->
+            val table = matched.table
+            val headers = matched.headers
+            val teamIdx = matched.teamIdx
+            val pointsIdx = matched.pointsIdx
+
+            val divisionName = resolveTableDivisionName(
+                doc = doc,
+                table = table,
+                standingsTableIndex = tableIdx,
+                totalStandingsTables = matchedTables.size,
+                tabLabelsById = tabLabelsById,
+                orderedTabLabels = orderedTabLabels,
+                defaultDivisionName = defaultDivisionName,
+                baseUrl = baseUrl
+            )
             val divisionId = stableId("div", divisionName)
             divisions[divisionId] = Division(id = divisionId, name = divisionName)
 
@@ -329,7 +513,13 @@ class ChlhlHtmlParser {
             val goalsAgainstIdx = headers.indexOfFirst { it == "пш" || it.contains("пропущ") }
             val rankIdx = headers.indexOfFirst { it == "м" || it == "#" || it == "№" || it.contains("мест") }
 
-            val rows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
+            val rawRows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
+            val rows = if (matched.headerFromBodyFirstRow && rawRows.isNotEmpty() && rawRows.first() == table.selectFirst("tr")) {
+                rawRows.drop(1)
+            } else {
+                rawRows
+            }
+
             rows.forEachIndexed { rowIdx, row ->
                 val cells = row.select("td")
                 if (teamIdx !in cells.indices || pointsIdx !in cells.indices) return@forEachIndexed
@@ -381,7 +571,53 @@ class ChlhlHtmlParser {
             }
         }
 
-        return divisions.values.toList() to standings
+        return ChlhlSiteConfig.sortDivisions(divisions.values.toList()) to standings
+    }
+
+    /**
+     * Удаляет дубликаты вида «Дивизион 1» при наличии реальных именованных дивизионов
+     * и гарантирует наличие всех официальных дивизионов ЧЛХЛ в правильном порядке.
+     */
+    fun reconcileOfficialDivisions(
+        discoveredDivisions: List<Division>,
+        standings: List<StandingRow>,
+        includeAllOfficialDivisions: Boolean = true
+    ): Pair<List<Division>, List<StandingRow>> {
+        val realDivisions = discoveredDivisions.filterNot { ChlhlSiteConfig.isGenericDivisionName(it.name) }
+        val teamIdsByRealDivision = standings
+            .filterNot { ChlhlSiteConfig.isGenericDivisionName(it.divisionName) }
+            .groupBy { it.divisionId }
+            .mapValues { (_, rows) -> rows.map { it.teamId }.toSet() }
+
+        val droppedGenericDivisionIds = mutableSetOf<String>()
+        val standingsByDiv = standings.groupBy { it.divisionId }
+        discoveredDivisions
+            .filter { ChlhlSiteConfig.isGenericDivisionName(it.name) }
+            .forEach { genericDiv ->
+                val genericTeams = standingsByDiv[genericDiv.id].orEmpty().map { it.teamId }.toSet()
+                val duplicatedInReal = genericTeams.isNotEmpty() && teamIdsByRealDivision.values.any { realTeams ->
+                    val overlap = genericTeams.count { it in realTeams }
+                    overlap * 2 >= genericTeams.size
+                }
+                if (duplicatedInReal || (genericTeams.isEmpty() && (realDivisions.isNotEmpty() || includeAllOfficialDivisions))) {
+                    droppedGenericDivisionIds.add(genericDiv.id)
+                }
+            }
+
+        val cleanedStandings = standings.filterNot { it.divisionId in droppedGenericDivisionIds }
+        val mergedDivisions = linkedMapOf<String, Division>()
+        if (includeAllOfficialDivisions) {
+            ChlhlSiteConfig.officialDivisionModels { name -> stableId("div", name) }.forEach { div ->
+                mergedDivisions[div.id] = div
+            }
+        }
+        discoveredDivisions
+            .filterNot { it.id in droppedGenericDivisionIds }
+            .forEach { div ->
+                mergedDivisions[div.id] = div
+            }
+
+        return ChlhlSiteConfig.sortDivisions(mergedDivisions.values.toList()) to cleanedStandings
     }
 
     fun parsePlayersList(html: String, baseUrl: String, defaultTeamName: String = "", defaultDivisionName: String = "ЧЛХЛ"): List<Player> {
@@ -801,17 +1037,199 @@ class ChlhlHtmlParser {
 
     private fun extractNumber(raw: String): Int? = Regex("""(\d+)""").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
-    private fun findNearestHeading(element: Element): String? {
-        var prev = element.previousElementSibling()
-        var steps = 0
-        while (prev != null && steps < 4) {
-            if (prev.tagName() in listOf("h1", "h2", "h3", "h4") && prev.text().isNotBlank()) {
-                return prev.text().trim()
+    private fun resolveTableDivisionName(
+        doc: Document,
+        table: Element,
+        standingsTableIndex: Int,
+        totalStandingsTables: Int,
+        tabLabelsById: Map<String, String>,
+        orderedTabLabels: List<String>,
+        defaultDivisionName: String?,
+        baseUrl: String
+    ): String {
+        // 1. Явные атрибуты таблицы и <caption>
+        val directAttr = listOf(
+            table.attr("data-division"),
+            table.attr("data-league"),
+            table.attr("data-title"),
+            table.attr("aria-label"),
+            table.selectFirst("caption")?.text().orEmpty()
+        ).firstOrNull { it.isNotBlank() }
+        if (!directAttr.isNullOrBlank()) {
+            return ChlhlSiteConfig.normalizeDivisionName(directAttr)
+        }
+
+        // 2. Привязка к tab-pane / aria-labelledby / data-tab через предков
+        var ancestor: Element? = table
+        var depth = 0
+        while (ancestor != null && depth < 5) {
+            val id = ancestor.id().trim()
+            if (id.isNotBlank() && id in tabLabelsById) {
+                return ChlhlSiteConfig.normalizeDivisionName(tabLabelsById.getValue(id))
             }
-            prev = prev.previousElementSibling()
-            steps++
+            val labelledBy = ancestor.attr("aria-labelledby").trim()
+            if (labelledBy.isNotBlank()) {
+                val labelText = doc.getElementById(labelledBy)?.text()?.trim()
+                if (!labelText.isNullOrBlank()) {
+                    return ChlhlSiteConfig.normalizeDivisionName(labelText)
+                }
+            }
+            val dataTab = ancestor.attr("data-tab").ifBlank { ancestor.attr("data-division") }.trim()
+            if (dataTab.isNotBlank()) {
+                val mapped = tabLabelsById[dataTab] ?: dataTab
+                return ChlhlSiteConfig.normalizeDivisionName(mapped)
+            }
+            ancestor = ancestor.parent()
+            depth++
+        }
+
+        // 3. Ближайший заголовок таблицы (с подъёмом через обёрточные div/section, игнорируя header/nav)
+        val nearestHeading = findNearestHeading(table)
+        val canonicalHeading = nearestHeading?.let { ChlhlSiteConfig.matchCanonicalDivisionName(it) }
+        if (canonicalHeading != null) {
+            return canonicalHeading
+        }
+
+        // 4. Позиционное сопоставление вкладок дивизионов с несколькими таблицами на странице
+        if (totalStandingsTables > 1 && orderedTabLabels.size >= totalStandingsTables) {
+            val positional = orderedTabLabels.getOrNull(standingsTableIndex)
+            if (!positional.isNullOrBlank()) {
+                return ChlhlSiteConfig.normalizeDivisionName(positional)
+            }
+        }
+
+        // 5. Явно переданный дивизион (например, из ссылки меню/выпадающего списка)
+        if (!defaultDivisionName.isNullOrBlank() && !ChlhlSiteConfig.isGenericDivisionName(defaultDivisionName)) {
+            return ChlhlSiteConfig.normalizeDivisionName(defaultDivisionName)
+        }
+
+        // 6. Неканонический, но осмысленный заголовок рядом с таблицей (например, «Дивизион Мастер»)
+        if (!nearestHeading.isNullOrBlank()) {
+            return ChlhlSiteConfig.normalizeDivisionName(nearestHeading)
+        }
+
+        // 7. Активный пункт меню / selected <option> / <h1> / <title> / URL-слаг / первая вкладка
+        val pageHint = findPageActiveDivisionHint(doc, baseUrl)
+            ?: orderedTabLabels.firstOrNull().takeIf { totalStandingsTables == 1 }
+        if (!pageHint.isNullOrBlank()) {
+            return pageHint
+        }
+
+        return "Дивизион ${standingsTableIndex + 1}"
+    }
+
+    private fun extractTabLabelsById(doc: Document): Map<String, String> {
+        val map = linkedMapOf<String, String>()
+        doc.select("a[href^='#'], [data-target^='#'], [data-bs-target^='#'], [aria-controls], [data-tab]").forEach { el ->
+            val label = el.text().trim()
+            if (label.length !in 2..50) return@forEach
+            val targetId = listOf(
+                el.attr("href").removePrefix("#"),
+                el.attr("data-target").removePrefix("#"),
+                el.attr("data-bs-target").removePrefix("#"),
+                el.attr("aria-controls"),
+                el.attr("data-tab")
+            ).firstOrNull { it.isNotBlank() && !it.contains('/') && !it.contains(' ') } ?: return@forEach
+            map.putIfAbsent(targetId, label)
+        }
+        return map
+    }
+
+    private fun extractOrderedDivisionTabLabels(doc: Document): List<String> {
+        val containers = doc.select("ul.nav-tabs, ul.tabs, .tabs, .nav-pills, [role='tablist'], .division-tabs, .divisions-nav, .tournament-tabs")
+        for (container in containers) {
+            val labels = container.select("li, a, button, [role='tab']")
+                .mapNotNull { ChlhlSiteConfig.matchCanonicalDivisionName(it.text()) }
+                .distinct()
+            if (labels.size >= 2) return labels
+        }
+        return emptyList()
+    }
+
+    private fun findPageActiveDivisionHint(doc: Document, baseUrl: String): String? {
+        val activeCandidates = doc.select(
+            "option[selected], [aria-selected='true'], a.active, li.active > a, .nav-link.active, .tab.active, .tabs .active, .current"
+        )
+        activeCandidates.forEach { el ->
+            ChlhlSiteConfig.matchCanonicalDivisionName(el.text())?.let { return it }
+        }
+        doc.select("h1, h2").forEach { heading ->
+            ChlhlSiteConfig.matchCanonicalDivisionName(heading.text())?.let { return it }
+        }
+        ChlhlSiteConfig.matchCanonicalDivisionName(doc.title())?.let { return it }
+        ChlhlSiteConfig.matchCanonicalDivisionName(baseUrl)?.let { return it }
+        return null
+    }
+
+    private fun findNearestHeading(element: Element): String? {
+        val genericHeadings = setOf(
+            "турнирная таблица", "турнирные таблицы", "таблица", "результаты", "статистика", "члхл"
+        )
+        val ignoredTags = setOf("header", "nav", "footer", "aside", "script", "style")
+        val headingTags = setOf("h1", "h2", "h3", "h4", "h5")
+        val titleSelectors = "h1, h2, h3, h4, h5, .division-title, .section-title, .table-title, .card-header, .panel-heading, .block-title, .title, .heading"
+
+        var current: Element? = element
+        var upSteps = 0
+        while (current != null && upSteps < 4) {
+            var prev = current.previousElementSibling()
+            var siblingSteps = 0
+            while (prev != null && siblingSteps < 4) {
+                if (prev.tagName().lowercase(Locale.ROOT) in ignoredTags) {
+                    prev = prev.previousElementSibling()
+                    siblingSteps++
+                    continue
+                }
+                val candidateText = when {
+                    prev.tagName() in headingTags -> prev.text().trim()
+                    prev.hasClass("division-title") || prev.hasClass("section-title") ||
+                        prev.hasClass("table-title") || prev.hasClass("card-header") ||
+                        prev.hasClass("panel-heading") || prev.hasClass("block-title") -> prev.text().trim()
+                    else -> prev.selectFirst(titleSelectors)?.text()?.trim().orEmpty()
+                }
+                if (candidateText.isNotBlank()) {
+                    val canonical = ChlhlSiteConfig.matchCanonicalDivisionName(candidateText)
+                    if (canonical != null) return canonical
+                    if (candidateText.lowercase(Locale.ROOT) !in genericHeadings && candidateText.length <= 60) {
+                        return candidateText
+                    }
+                }
+                prev = prev.previousElementSibling()
+                siblingSteps++
+            }
+            current = current.parent()
+            upSteps++
         }
         return null
+    }
+
+    private fun resolveUrl(baseUrl: String, raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank() || trimmed.startsWith("#") ||
+            trimmed.startsWith("mailto:", ignoreCase = true) ||
+            trimmed.startsWith("tel:", ignoreCase = true) ||
+            trimmed.startsWith("javascript:", ignoreCase = true)
+        ) {
+            return null
+        }
+        val base = baseUrl.toHttpUrlOrNull() ?: return trimmed.takeIf { it.startsWith("http") }
+        return base.resolve(trimmed)?.toString()
+    }
+
+    private fun buildUrlWithQueryParam(baseUrl: String, paramName: String, paramValue: String): String? {
+        val parsed = baseUrl.toHttpUrlOrNull() ?: return null
+        return parsed.newBuilder()
+            .setQueryParameter(paramName, paramValue)
+            .build()
+            .toString()
+    }
+
+    private fun isSameHostOrUnchecked(url: String, baseHost: String?): Boolean {
+        if (baseHost.isNullOrBlank()) return true
+        val host = url.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT) ?: return false
+        val cleanBase = baseHost.removePrefix("www.")
+        val cleanHost = host.removePrefix("www.")
+        return cleanHost == cleanBase || cleanHost.endsWith(".$cleanBase")
     }
 
     fun stableId(prefix: String, raw: String): String {

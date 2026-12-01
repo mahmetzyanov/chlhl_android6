@@ -46,6 +46,9 @@ interface ChlhlDao {
     @Query("SELECT teamId FROM favorites")
     suspend fun getFavoriteTeamIdsOnce(): List<String>
 
+    @Query("SELECT * FROM divisions ORDER BY name ASC")
+    suspend fun getAllDivisionsOnce(): List<DivisionEntity>
+
     @Query("SELECT * FROM matches ORDER BY startEpochMillis ASC")
     suspend fun getAllMatchesOnce(): List<MatchEntity>
 

@@ -239,4 +239,146 @@ class ChlhlHtmlParserTest {
         assertEquals(23, rows[0].goalDiff)
         assertEquals(16, rows[0].points)
     }
+
+    @Test
+    fun discoverDivisionLinks_findsAllEightOfficialChlhlDivisionsInOrder() {
+        val html = """
+            <html><body>
+              <nav class="menu">
+                <a href="/div/veteran">Ветеран</a>
+                <a href="/div/master">Разрядник &amp; Мастер</a>
+                <a href="/div/lubitel-a">Любитель-А</a>
+                <a href="/div/lubitel-b">Любитель-Б</a>
+                <a href="/div/progress">Прогресс</a>
+                <a href="/div/progress-a">Прогресс-А</a>
+                <a href="/div/progress-b">Прогресс-Б</a>
+                <a href="/div/debutant">Дебютант</a>
+              </nav>
+            </body></html>
+        """.trimIndent()
+
+        val links = parser.discoverDivisionLinks(html, baseUrl)
+        assertEquals(
+            listOf(
+                "Дебютант",
+                "Прогресс-Б",
+                "Прогресс-А",
+                "Прогресс",
+                "Любитель-Б",
+                "Любитель-А",
+                "Разрядник & Мастер",
+                "Ветеран"
+            ),
+            links.map { it.name }
+        )
+    }
+
+    @Test
+    fun discoverDivisionLinks_supportsSelectDropdownWithFormQueryParams() {
+        val html = """
+            <html><body>
+              <form action="/standings" method="get">
+                <select name="division">
+                  <option value="1">Дебютант</option>
+                  <option value="2">Прогресс-Б</option>
+                  <option value="3">Прогресс-А</option>
+                  <option value="4">Прогресс</option>
+                  <option value="5">Любитель-Б</option>
+                  <option value="6">Любитель-А</option>
+                  <option value="7">Разрядник &amp; Мастер</option>
+                  <option value="8">Ветеран</option>
+                </select>
+              </form>
+            </body></html>
+        """.trimIndent()
+
+        val links = parser.discoverDivisionLinks(html, baseUrl)
+        assertEquals(8, links.size)
+        assertEquals("https://www.chlhl.ru/standings?division=2", links[1].url)
+        assertEquals("Прогресс-Б", links[1].name)
+        assertEquals("https://www.chlhl.ru/standings?division=7", links[6].url)
+        assertEquals("Разрядник & Мастер", links[6].name)
+    }
+
+    @Test
+    fun parseStandings_resolvesWrappedTabbedTablesWithoutGenericDivision1Fallback() {
+        val html = """
+            <html><body>
+              <ul class="nav-tabs">
+                <li><a href="#tab-deb">Дебютант</a></li>
+                <li><a href="#tab-pb">Прогресс-Б</a></li>
+                <li><a href="#tab-rm">Разрядник &amp; Мастер</a></li>
+              </ul>
+              <div class="tab-content">
+                <div id="tab-deb" class="tab-pane">
+                  <div class="table-responsive">
+                    <table>
+                      <thead><tr><th>М</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>Ш</th><th>О</th></tr></thead>
+                      <tbody><tr><td>1</td><td>Ледокол</td><td>8</td><td>7</td><td>1</td><td>32-12</td><td>14</td></tr></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div id="tab-pb" class="tab-pane">
+                  <div class="table-responsive">
+                    <table>
+                      <thead><tr><th>М</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>Ш</th><th>О</th></tr></thead>
+                      <tbody><tr><td>1</td><td>Уралмаш</td><td>9</td><td>8</td><td>1</td><td>41-18</td><td>16</td></tr></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div id="tab-rm" class="tab-pane">
+                  <div class="table-responsive">
+                    <table>
+                      <thead><tr><th>М</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>Ш</th><th>О</th></tr></thead>
+                      <tbody><tr><td>1</td><td>Трактор-Про</td><td>10</td><td>9</td><td>1</td><td>55-20</td><td>18</td></tr></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val (divisions, rows) = parser.parseStandings(html, baseUrl)
+        assertEquals(listOf("Дебютант", "Прогресс-Б", "Разрядник & Мастер"), divisions.map { it.name })
+        assertEquals(3, rows.size)
+        assertEquals("Прогресс-Б", rows[1].divisionName)
+    }
+
+    @Test
+    fun reconcileOfficialDivisions_dropsDuplicateGenericDivision1AndOrdersAllEightDivisions() {
+        val genericDivId = parser.stableId("div", "Дивизион 1")
+        val debDivId = parser.stableId("div", "Дебютант")
+        val teamId = parser.stableId("team", "Ледокол")
+
+        val discovered = listOf(
+            com.example.data.model.Division(genericDivId, "Дивизион 1"),
+            com.example.data.model.Division(debDivId, "Дебютант")
+        )
+        val rows = listOf(
+            com.example.data.model.StandingRow("${genericDivId}_$teamId", genericDivId, "Дивизион 1", 1, teamId, "Ледокол", null, 8, 7, 0, 1, 0, 30, 10, 14, true),
+            com.example.data.model.StandingRow("${debDivId}_$teamId", debDivId, "Дебютант", 1, teamId, "Ледокол", null, 8, 7, 0, 1, 0, 30, 10, 14, true)
+        )
+
+        val (finalDivs, cleanedRows) = parser.reconcileOfficialDivisions(
+            discoveredDivisions = discovered,
+            standings = rows,
+            includeAllOfficialDivisions = true
+        )
+
+        assertEquals(
+            listOf(
+                "Дебютант",
+                "Прогресс-Б",
+                "Прогресс-А",
+                "Прогресс",
+                "Любитель-Б",
+                "Любитель-А",
+                "Разрядник & Мастер",
+                "Ветеран"
+            ),
+            finalDivs.map { it.name }
+        )
+        assertEquals(1, cleanedRows.size)
+        assertEquals("Дебютант", cleanedRows.first().divisionName)
+    }
 }

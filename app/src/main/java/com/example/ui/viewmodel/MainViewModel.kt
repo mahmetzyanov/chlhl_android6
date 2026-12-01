@@ -15,6 +15,7 @@ import com.example.data.model.SyncState
 import com.example.data.model.Team
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
+import com.example.data.remote.ChlhlSiteConfig
 import com.example.data.repository.LeagueRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -413,7 +414,7 @@ class MainViewModel(
         repository.players
     ) { divisions, teams, standings, matches, players ->
         LeagueCoreSnapshot(
-            divisions = divisions,
+            divisions = ChlhlSiteConfig.sortDivisions(divisions),
             teams = teams,
             standings = standings,
             matches = matches,

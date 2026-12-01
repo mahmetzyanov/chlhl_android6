@@ -16,6 +16,7 @@ import com.example.data.model.Team
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
 import com.example.data.remote.ChlhlScraperService
+import com.example.data.remote.ChlhlSiteConfig
 import com.example.notification.UpcomingMatchFilter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,8 +50,13 @@ class LeagueRepository(
 
     suspend fun refreshIfStale(): Boolean {
         val prefs = preferencesRepository.currentPreferences()
-        if (!prefs.autoSyncHourly && prefs.lastSyncMillis > 0L) return false
-        if (!CachePolicy.isCacheStale(prefs.lastSyncMillis)) return false
+        val hasLegacyGenericDivisions = dao.getAllDivisionsOnce().any {
+            ChlhlSiteConfig.isGenericDivisionName(it.name)
+        }
+        if (!hasLegacyGenericDivisions) {
+            if (!prefs.autoSyncHourly && prefs.lastSyncMillis > 0L) return false
+            if (!CachePolicy.isCacheStale(prefs.lastSyncMillis)) return false
+        }
         return refreshAll(force = true)
     }
 
