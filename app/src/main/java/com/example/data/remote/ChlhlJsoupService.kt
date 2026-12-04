@@ -116,7 +116,19 @@ class ChlhlJsoupService(
             includeAllOfficialDivisions = false
         )
         val baseTeams = parser.buildTeamsFromStandingsAndMatches(cleanedStandings, uniqueMatches)
-        val teams = mergeTeams(baseTeams, extraTeamsList)
+        val teamsFromPlayers = uniquePlayers.mapNotNull { p ->
+            val cleanName = ChlhlSiteConfig.cleanTeamName(p.currentTeamName)
+            if (cleanName.isBlank() || cleanName == "Команда не указана") null
+            else {
+                Team(
+                    id = p.currentTeamId,
+                    name = cleanName,
+                    divisionId = p.divisionId,
+                    divisionName = p.divisionName
+                )
+            }
+        }
+        val teams = mergeTeams(baseTeams, extraTeamsList + teamsFromPlayers)
 
         if (uniqueMatches.isEmpty() && cleanedStandings.isEmpty() && uniquePlayers.isEmpty() && finalDivisions.isEmpty()) {
             return@withContext Result.failure(
@@ -503,21 +515,28 @@ class ChlhlJsoupService(
             parser.discoverTeamPageUrls(html, indexUrl).forEach { (url, name) ->
                 teamPages.putIfAbsent(url, name)
             }
-            if (teamPages.size >= 16) break
+            if (teamPages.size >= 48) break
         }
 
         if (teamPages.isEmpty()) return@coroutineScope emptyList<Player>() to cardTeams.distinctBy { it.id }
 
         val semaphore = Semaphore(permits = 4)
-        val players = teamPages.entries.take(16).map { (teamUrl, teamName) ->
+        val pageResults = teamPages.entries.take(48).map { (teamUrl, teamName) ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
-                    val html = fetchHtml(teamUrl).getOrNull() ?: return@withPermit emptyList()
-                    parser.parsePlayersList(html, teamUrl, defaultTeamName = teamName)
+                    val html = fetchHtml(teamUrl).getOrNull() ?: return@withPermit emptyList<Player>() to null
+                    val parsedTeam = parser.parseTeamHeader(html, teamUrl, defaultDivisionName = "ЧЛХЛ")
+                    val parsedPlayers = parser.parsePlayersList(html, teamUrl, defaultTeamName = teamName)
+                    parsedPlayers to parsedTeam
                 }
             }
-        }.awaitAll().flatten()
-        players to cardTeams.distinctBy { it.id }
+        }.awaitAll()
+
+        val players = pageResults.flatMap { it.first }
+        val headerTeams = pageResults.mapNotNull { it.second }
+        val combinedTeams = (cardTeams + headerTeams).distinctBy { it.id }
+
+        players to combinedTeams
     }
 
     private fun mergeTeams(primary: List<Team>, extraCards: List<Team>): List<Team> {
@@ -531,6 +550,9 @@ class ChlhlJsoupService(
                 map[card.id] = existing.copy(
                     logoUrl = existing.logoUrl ?: card.logoUrl,
                     sourceUrl = existing.sourceUrl.ifBlank { card.sourceUrl },
+                    rank = existing.rank ?: card.rank,
+                    points = existing.points ?: card.points,
+                    recentForm = existing.recentForm.ifEmpty { card.recentForm },
                     divisionId = if (ChlhlSiteConfig.isGenericDivisionName(existing.divisionName) &&
                         !ChlhlSiteConfig.isGenericDivisionName(card.divisionName)
                     ) card.divisionId else existing.divisionId,

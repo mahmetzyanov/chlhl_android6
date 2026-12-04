@@ -318,7 +318,8 @@ class ChlhlHtmlParser {
                 ?.ifBlank { anchor?.text()?.trim().orEmpty() }
                 ?: anchor?.text()?.trim()
                 ?: card.text().trim()
-            if (name.length < 2) return@forEach
+            val cleanName = ChlhlSiteConfig.cleanTeamName(name)
+            if (cleanName.length < 2) return@forEach
 
             val logoUrl = card.selectFirst("img")?.absUrl("src")?.ifBlank { null }
             val sourceUrl = anchor?.absUrl("href")?.trim().orEmpty()
@@ -329,12 +330,12 @@ class ChlhlHtmlParser {
                 resolvedDiv
             }
             val divId = if (divName == resolvedDiv) divisionId else stableId("div", divName)
-            val id = stableId("team", name)
+            val id = stableId("team", cleanName)
             teams.putIfAbsent(
                 id,
                 Team(
                     id = id,
-                    name = name,
+                    name = cleanName,
                     logoUrl = logoUrl,
                     divisionId = divId,
                     divisionName = divName,
@@ -343,6 +344,39 @@ class ChlhlHtmlParser {
             )
         }
         return teams.values.toList()
+    }
+
+    fun parseTeamHeader(
+        html: String,
+        baseUrl: String,
+        defaultDivisionName: String = "ЧЛХЛ"
+    ): Team? {
+        val doc = Jsoup.parse(html, baseUrl)
+        val nameEl = doc.selectFirst(".blk-teamheader__title, .team-name, .team-title, h1, .page-title")
+        val rawName = nameEl?.text()?.trim().orEmpty()
+        if (rawName.isBlank() || rawName.length < 2) return null
+        val cleanName = ChlhlSiteConfig.cleanTeamName(rawName)
+
+        val logoUrl = doc.selectFirst(".blk-teamheader__logo img, .team-logo img, .club-logo img, .avatar img")
+            ?.absUrl("src")?.ifBlank { null }
+        val divRaw = doc.selectFirst(".blk-teamheader__meta, .team-division, .division, [data-division]")
+            ?.text()?.trim().orEmpty()
+        val divName = if (divRaw.isNotBlank() && !ChlhlSiteConfig.isGenericDivisionName(divRaw)) {
+            ChlhlSiteConfig.normalizeDivisionName(divRaw)
+        } else {
+            ChlhlSiteConfig.normalizeDivisionName(defaultDivisionName)
+        }
+
+        val id = stableId("team", cleanName)
+        val divId = stableId("div", divName)
+        return Team(
+            id = id,
+            name = cleanName,
+            logoUrl = logoUrl,
+            divisionId = divId,
+            divisionName = divName,
+            sourceUrl = baseUrl
+        )
     }
 
     fun resolveTournamentTitle(html: String): String? {
@@ -1690,7 +1724,11 @@ class ChlhlHtmlParser {
     }
 
     fun stableId(prefix: String, raw: String): String {
-        val normalized = raw.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
+        val normalized = if (prefix == "team") {
+            ChlhlSiteConfig.normalizeTeamIdKey(raw)
+        } else {
+            raw.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
+        }
         return "${prefix}_${normalized.hashCode().toUInt().toString(16)}"
     }
 }

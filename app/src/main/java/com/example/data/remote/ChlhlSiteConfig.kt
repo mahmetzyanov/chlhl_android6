@@ -77,7 +77,7 @@ object ChlhlSiteConfig {
         const val PROTOCOL_EVENT = ".protocol-event, .match-event, .goal-row, .penalty-row, table.protocol tbody tr"
 
         const val STANDINGS_TABLE = "table.table--table, table.standings, table.tournament-table, table.league-table, table"
-        const val TEAM_CARD = ".team-card, .club-card, .team-item, .blk-tteams__item"
+        const val TEAM_CARD = ".team-card, .club-card, .team-item, .blk-tteams__item, .blk-tteams a, a.blk-tteams__item, .team-list__item, .teams-card"
         const val PLAYER_CARD = ".player-card, .roster-player, .player-row"
         const val PLAYER_PROFILE_ROOT = ".player-profile, .player-dossier, main, body"
         const val PLAYER_CAREER_TABLE = "table.career, table.career-history, .career table"
@@ -230,6 +230,24 @@ object ChlhlSiteConfig {
                 name = name
             )
         }
+    }
+
+    fun cleanTeamName(raw: String): String {
+        return raw
+            .replace("&amp;", "&")
+            .replace('ё', 'е')
+            .replace('Ё', 'Е')
+            .replace(Regex("""[«»"'“”]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    fun normalizeTeamIdKey(raw: String): String {
+        val cleaned = cleanTeamName(raw).lowercase()
+        val stripped = cleaned
+            .replace(Regex("""^(?:хк|нхк|мхк|фк|хоккейный\s+клуб)\s+"""), "")
+            .trim()
+        return stripped.ifBlank { cleaned }
     }
 
     private fun normalizeLatinLookalikes(text: String): String {
