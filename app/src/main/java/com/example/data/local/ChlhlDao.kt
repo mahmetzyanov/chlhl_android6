@@ -52,6 +52,12 @@ interface ChlhlDao {
     @Query("SELECT * FROM matches ORDER BY startEpochMillis ASC")
     suspend fun getAllMatchesOnce(): List<MatchEntity>
 
+    @Query("SELECT * FROM teams ORDER BY divisionName ASC, name ASC")
+    suspend fun getAllTeamsOnce(): List<TeamEntity>
+
+    @Query("SELECT * FROM players ORDER BY points DESC, goals DESC, fullName ASC")
+    suspend fun getAllPlayersOnce(): List<PlayerEntity>
+
     @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
     suspend fun getTeamById(teamId: String): TeamEntity?
 
@@ -74,10 +80,16 @@ interface ChlhlDao {
     suspend fun insertPlayers(players: List<PlayerEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTeam(team: TeamEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMatch(match: MatchEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlayer(player: PlayerEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlayers(players: List<PlayerEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFavoriteTeam(favorite: FavoriteTeamEntity)

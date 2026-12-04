@@ -34,7 +34,14 @@ data class TournamentSubLinks(
     val tablesUrl: String? = null,
     val calendarUrl: String? = null,
     val statsUrl: String? = null,
-    val teamsUrl: String? = null
+    val teamsUrl: String? = null,
+    val statsUrls: List<String> = listOfNotNull(statsUrl),
+    val teamsUrls: List<String> = listOfNotNull(teamsUrl)
+)
+
+data class TeamSubLinks(
+    val rosterUrls: List<String> = emptyList(),
+    val statsUrls: List<String> = emptyList()
 )
 
 data class DiscoveredLinks(
@@ -271,29 +278,123 @@ class ChlhlHtmlParser {
         )
     }
 
+    private fun isTeamDetailHref(href: String): Boolean {
+        val parsed = href.toHttpUrlOrNull() ?: return false
+        val path = parsed.encodedPath.trimEnd('/').lowercase(Locale.ROOT)
+        if (path == "/teams" || path == "/participants/teams" || path == "/clubs" || path == "/komandy") {
+            return false
+        }
+        return path.contains("/team/") ||
+            path.contains("/club/") ||
+            path.contains("/komand/") ||
+            path.contains("/teams/") ||
+            parsed.queryParameter("team") != null ||
+            parsed.queryParameter("team_id") != null ||
+            parsed.queryParameter("club_id") != null
+    }
+
+    private fun isPlayerDetailHref(href: String): Boolean {
+        val parsed = href.toHttpUrlOrNull() ?: return false
+        val path = parsed.encodedPath.trimEnd('/').lowercase(Locale.ROOT)
+        if (path == "/players" || path == "/participants/players" || path == "/igroki") {
+            return false
+        }
+        return path.contains("/player/") ||
+            path.contains("/players/") ||
+            path.contains("/hockeyist") ||
+            parsed.queryParameter("player") != null ||
+            parsed.queryParameter("player_id") != null
+    }
+
     fun discoverTeamPageUrls(html: String, baseUrl: String): List<Pair<String, String>> {
         val doc = Jsoup.parse(html, baseUrl)
         val links = linkedMapOf<String, String>()
+        val baseHost = baseUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+
         doc.select(ChlhlSiteConfig.Selectors.TEAM_CARD).forEach { card ->
             val anchor = if (card.tagName() == "a") card else card.selectFirst("a[href]") ?: return@forEach
             val href = anchor.absUrl("href").trim()
+            if (href.isBlank() || !isSameHostOrUnchecked(href, baseHost)) return@forEach
             val name = card.selectFirst(".blk-tteams__name, .blk-tteams__title, .team-name, .title, h3, h4, span")
                 ?.text()?.trim()
                 ?.ifBlank { anchor.text().trim() }
                 ?: anchor.text().trim()
-            if (href.isNotBlank() && name.length >= 2) {
-                links.putIfAbsent(href, name)
+            val imgAlt = card.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+            val resolvedName = name.ifBlank { imgAlt }
+            if (resolvedName.length >= 2) {
+                links.putIfAbsent(href, resolvedName)
             }
         }
         doc.select("a[href]").forEach { anchor ->
             val href = anchor.absUrl("href").trim()
-            val name = anchor.text().trim()
-            val lowerHref = href.lowercase(Locale.ROOT)
-            if (name.length >= 2 && (lowerHref.contains("team") || lowerHref.contains("club") || lowerHref.contains("komand"))) {
-                links.putIfAbsent(href, name)
+            if (href.isBlank() || !isSameHostOrUnchecked(href, baseHost)) return@forEach
+            if (!isTeamDetailHref(href)) return@forEach
+            val rawName = anchor.text().trim().ifBlank {
+                anchor.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+            }
+            if (rawName.length >= 2) {
+                links.putIfAbsent(href, rawName)
             }
         }
-        return links.entries.map { it.key to it.value }.take(32)
+        return links.entries.map { it.key to it.value }.take(200)
+    }
+
+    fun discoverPaginationUrls(html: String, baseUrl: String, maxPages: Int = 8): List<String> {
+        val doc = Jsoup.parse(html, baseUrl)
+        val baseHost = baseUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+        val normalizedSelf = baseUrl.substringBefore('#').trimEnd('/')
+        val urls = linkedSetOf<String>()
+        doc.select(".pagination a[href], ul.pager a[href], .blk-pagination a[href], a.page-link[href], a[href*='page=']").forEach { a ->
+            val href = a.absUrl("href").substringBefore('#').trim()
+            if (href.isNotBlank() &&
+                isSameHostOrUnchecked(href, baseHost) &&
+                href.trimEnd('/') != normalizedSelf
+            ) {
+                urls.add(href)
+            }
+        }
+        return urls.take(maxPages)
+    }
+
+    fun discoverTeamSubLinks(html: String, teamUrl: String): TeamSubLinks {
+        val doc = Jsoup.parse(html, teamUrl)
+        val baseHost = teamUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+        val teamParsed = teamUrl.toHttpUrlOrNull()
+        val basePath = teamParsed?.encodedPath?.trimEnd('/').orEmpty().lowercase(Locale.ROOT)
+        val selfNormalized = teamUrl.substringBefore('#').trimEnd('/')
+
+        val rosterUrls = linkedSetOf<String>()
+        val statsUrls = linkedSetOf<String>()
+
+        doc.select("a[href]").forEach { anchor ->
+            val absHref = anchor.absUrl("href").substringBefore('#').trim()
+            if (absHref.isBlank() || absHref.trimEnd('/') == selfNormalized) return@forEach
+            if (!isSameHostOrUnchecked(absHref, baseHost)) return@forEach
+
+            val parsed = absHref.toHttpUrlOrNull() ?: return@forEach
+            val path = parsed.encodedPath.trimEnd('/').lowercase(Locale.ROOT)
+            val query = parsed.query?.lowercase(Locale.ROOT).orEmpty()
+            val textLower = anchor.text().trim().lowercase(Locale.ROOT)
+            val sameTeamScope = basePath.isBlank() ||
+                path.startsWith(basePath) ||
+                (teamParsed?.queryParameter("team_id") != null && parsed.queryParameter("team_id") == teamParsed.queryParameter("team_id"))
+            if (!sameTeamScope) return@forEach
+
+            val fullHint = "$path?$query $textLower"
+            when {
+                fullHint.contains("stat") || fullHint.contains("статист") || fullHint.contains("бомбард") ->
+                    statsUrls.add(absHref)
+                fullHint.contains("roster") || fullHint.contains("sostav") || fullHint.contains("squad") ||
+                    fullHint.contains("player") || fullHint.contains("состав") || fullHint.contains("игрок") ||
+                    fullHint.contains("заявк") ->
+                    rosterUrls.add(absHref)
+            }
+        }
+
+        return TeamSubLinks(
+            rosterUrls = rosterUrls.take(4),
+            statsUrls = statsUrls.take(4)
+        )
     }
 
     fun parseTeamsFromCards(
@@ -311,15 +412,44 @@ class ChlhlHtmlParser {
         val divisionId = stableId("div", resolvedDiv)
         val teams = linkedMapOf<String, Team>()
 
+        fun addTeam(
+            rawName: String,
+            logoUrl: String?,
+            sourceUrl: String,
+            divName: String = resolvedDiv
+        ) {
+            val cleanedName = rawName.replace(Regex("""\s+"""), " ").trim()
+            if (cleanedName.length < 2) return
+            val divId = if (divName == resolvedDiv) divisionId else stableId("div", divName)
+            val id = stableId("team", cleanedName)
+            val existing = teams[id]
+            if (existing == null) {
+                teams[id] = Team(
+                    id = id,
+                    name = cleanedName,
+                    logoUrl = logoUrl,
+                    divisionId = divId,
+                    divisionName = divName,
+                    sourceUrl = sourceUrl
+                )
+            } else {
+                teams[id] = existing.copy(
+                    logoUrl = existing.logoUrl ?: logoUrl,
+                    sourceUrl = existing.sourceUrl.ifBlank { sourceUrl },
+                    divisionId = if (ChlhlSiteConfig.isGenericDivisionName(existing.divisionName) && !ChlhlSiteConfig.isGenericDivisionName(divName)) divId else existing.divisionId,
+                    divisionName = if (ChlhlSiteConfig.isGenericDivisionName(existing.divisionName) && !ChlhlSiteConfig.isGenericDivisionName(divName)) divName else existing.divisionName
+                )
+            }
+        }
+
         doc.select(ChlhlSiteConfig.Selectors.TEAM_CARD).forEach { card ->
             val anchor = if (card.tagName() == "a") card else card.selectFirst("a[href]")
             val name = card.selectFirst(".blk-tteams__name, .blk-tteams__title, .team-name, .title, h3, h4, span")
                 ?.text()?.trim()
                 ?.ifBlank { anchor?.text()?.trim().orEmpty() }
                 ?: anchor?.text()?.trim()
+                ?: card.selectFirst("img")?.attr("alt")?.trim()
                 ?: card.text().trim()
-            if (name.length < 2) return@forEach
-
             val logoUrl = card.selectFirst("img")?.absUrl("src")?.ifBlank { null }
             val sourceUrl = anchor?.absUrl("href")?.trim().orEmpty()
             val cardDivisionRaw = card.selectFirst(ChlhlSiteConfig.Selectors.MATCH_DIVISION)?.text()?.trim().orEmpty()
@@ -328,21 +458,49 @@ class ChlhlHtmlParser {
             } else {
                 resolvedDiv
             }
-            val divId = if (divName == resolvedDiv) divisionId else stableId("div", divName)
-            val id = stableId("team", name)
-            teams.putIfAbsent(
-                id,
-                Team(
-                    id = id,
-                    name = name,
-                    logoUrl = logoUrl,
-                    divisionId = divId,
-                    divisionName = divName,
-                    sourceUrl = sourceUrl
-                )
-            )
+            addTeam(name, logoUrl, sourceUrl, divName)
         }
+
+        // Также извлекаем ссылки на команды из турнирных таблиц (и календаря, если иных списков на странице нет)
+        doc.select("table a[href]").forEach { anchor ->
+            val href = anchor.absUrl("href").trim()
+            if (!isTeamDetailHref(href)) return@forEach
+            val name = anchor.text().trim().ifBlank {
+                anchor.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+            }
+            val logoUrl = anchor.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+                ?: anchor.parent()?.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+            addTeam(name, logoUrl, href, resolvedDiv)
+        }
+        if (teams.isEmpty()) {
+            doc.select(".blk-tcalendar a[href], .match-card a[href]").forEach { anchor ->
+                val href = anchor.absUrl("href").trim()
+                if (!isTeamDetailHref(href)) return@forEach
+                val name = anchor.text().trim().ifBlank {
+                    anchor.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+                }
+                val logoUrl = anchor.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+                    ?: anchor.parent()?.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+                addTeam(name, logoUrl, href, resolvedDiv)
+            }
+        }
+
         return teams.values.toList()
+    }
+
+    fun resolveTeamTitle(html: String): String? {
+        val doc = Jsoup.parse(html)
+        return resolveTeamTitle(doc)
+    }
+
+    private fun resolveTeamTitle(doc: Document): String? {
+        val explicit = doc.selectFirst(".blk-teamheader__title, .team-header__title, .team-header h1, .blk-teamheader h1")
+            ?.text()?.trim()?.ifBlank { null }
+        if (explicit != null) return explicit
+        val h1 = doc.selectFirst("main h1, .content h1, h1")?.text()?.trim()?.ifBlank { null } ?: return null
+        val lower = h1.lowercase(Locale.ROOT)
+        val blocked = listOf("чемпионат", "дивизион", "турнир", "календар", "статистик", "игроки", "команды", "таблица")
+        return h1.takeUnless { blocked.any { kw -> lower.contains(kw) } }
     }
 
     fun resolveTournamentTitle(html: String): String? {
@@ -363,39 +521,67 @@ class ChlhlHtmlParser {
     fun discoverTournamentSubLinks(html: String, tournamentUrl: String): TournamentSubLinks {
         val doc = Jsoup.parse(html, tournamentUrl)
         val baseHost = tournamentUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
-        val basePath = tournamentUrl.toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
+        val baseParsed = tournamentUrl.toHttpUrlOrNull()
+        val basePath = baseParsed?.encodedPath?.trimEnd('/').orEmpty().lowercase(Locale.ROOT)
+        val selfNormalized = tournamentUrl.substringBefore('#').trimEnd('/')
+        val tournamentIdToken = Regex("""/tournament/([^/?#]+)""", RegexOption.IGNORE_CASE)
+            .find(basePath)?.groupValues?.getOrNull(1)
 
         var tablesUrl: String? = null
         var calendarUrl: String? = null
-        var statsUrl: String? = null
-        var teamsUrl: String? = null
+        val statsUrls = linkedSetOf<String>()
+        val teamsUrls = linkedSetOf<String>()
+
+        fun considerCandidate(absHrefRaw: String, labelText: String) {
+            val absHref = absHrefRaw.substringBefore('#').trim()
+            if (absHref.isBlank() || absHref.trimEnd('/') == selfNormalized) return
+            if (!isSameHostOrUnchecked(absHref, baseHost)) return
+            val parsed = absHref.toHttpUrlOrNull() ?: return
+            val path = parsed.encodedPath.trimEnd('/').lowercase(Locale.ROOT)
+            val query = parsed.query?.lowercase(Locale.ROOT).orEmpty()
+
+            val sameBasePath = basePath.isBlank() || path.startsWith(basePath)
+            val sameTournamentId = !tournamentIdToken.isNullOrBlank() &&
+                (path.contains("/$tournamentIdToken") || query.contains(tournamentIdToken))
+            if (!sameBasePath && !sameTournamentId) return
+
+            // Пропускаем прямые ссылки на отдельные команды или игроков — они не вкладки турнира
+            if (isTeamDetailHref(absHref) || isPlayerDetailHref(absHref)) return
+
+            val textLower = labelText.trim().lowercase(Locale.ROOT)
+            val hint = "$path?$query"
+            when {
+                tablesUrl == null && (hint.contains("table") || hint.contains("standing") || textLower.contains("таблиц")) ->
+                    tablesUrl = absHref
+                calendarUrl == null && (hint.contains("calendar") || hint.contains("schedule") || hint.contains("match") || textLower.contains("календар") || textLower.contains("матч") || textLower.contains("расписан")) ->
+                    calendarUrl = absHref
+                hint.contains("stat") || hint.contains("player") || hint.contains("leader") ||
+                    hint.contains("bomber") || hint.contains("scorer") ||
+                    textLower.contains("статист") || textLower.contains("игрок") ||
+                    textLower.contains("бомбардир") || textLower.contains("снайпер") || textLower.contains("лидер") ->
+                    statsUrls.add(absHref)
+                hint.contains("team") || hint.contains("club") || hint.contains("komand") ||
+                    textLower.contains("команд") || textLower.contains("участник") || textLower.contains("состав") ->
+                    teamsUrls.add(absHref)
+            }
+        }
 
         doc.select("a[href]").forEach { anchor ->
-            val absHref = anchor.absUrl("href").trim()
-            if (absHref.isBlank() || !isSameHostOrUnchecked(absHref, baseHost)) return@forEach
-            val parsed = absHref.toHttpUrlOrNull() ?: return@forEach
-            val path = parsed.encodedPath.trimEnd('/').lowercase(Locale.ROOT)
-            if (basePath.isNotBlank() && !path.startsWith(basePath.lowercase(Locale.ROOT))) return@forEach
-            if (path == basePath.lowercase(Locale.ROOT)) return@forEach
-
-            val textLower = anchor.text().trim().lowercase(Locale.ROOT)
-            when {
-                tablesUrl == null && (path.contains("table") || path.contains("standing") || textLower.contains("таблиц")) ->
-                    tablesUrl = absHref
-                calendarUrl == null && (path.contains("calendar") || path.contains("schedule") || path.contains("match") || textLower.contains("календар") || textLower.contains("матч")) ->
-                    calendarUrl = absHref
-                statsUrl == null && (path.contains("stat") || path.contains("player") || path.contains("leader") || textLower.contains("статист") || textLower.contains("игрок")) ->
-                    statsUrl = absHref
-                teamsUrl == null && (path.contains("team") || path.contains("club") || textLower.contains("команд")) ->
-                    teamsUrl = absHref
-            }
+            considerCandidate(anchor.absUrl("href"), anchor.text())
+        }
+        doc.select("[data-url], [data-href], [data-ajax]").forEach { el ->
+            val raw = el.attr("data-url").ifBlank { el.attr("data-href").ifBlank { el.attr("data-ajax") } }
+            val resolved = resolveUrl(tournamentUrl, raw) ?: return@forEach
+            considerCandidate(resolved, el.text())
         }
 
         return TournamentSubLinks(
             tablesUrl = tablesUrl,
             calendarUrl = calendarUrl,
-            statsUrl = statsUrl,
-            teamsUrl = teamsUrl
+            statsUrl = statsUrls.firstOrNull(),
+            teamsUrl = teamsUrls.firstOrNull(),
+            statsUrls = statsUrls.take(5),
+            teamsUrls = teamsUrls.take(4)
         )
     }
 
@@ -940,7 +1126,168 @@ class ChlhlHtmlParser {
         return ChlhlSiteConfig.sortDivisions(mergedDivisions.values.toList()) to cleanedStandings
     }
 
-    fun parsePlayersList(html: String, baseUrl: String, defaultTeamName: String = "", defaultDivisionName: String = "ЧЛХЛ"): List<Player> {
+    private data class PlayerColumnMapping(
+        val nameIdx: Int = -1,
+        val numIdx: Int = -1,
+        val teamIdx: Int = -1,
+        val posIdx: Int = -1,
+        val gamesIdx: Int = -1,
+        val goalsIdx: Int = -1,
+        val assistsIdx: Int = -1,
+        val pointsIdx: Int = -1,
+        val pimIdx: Int = -1,
+        val plusMinusIdx: Int = -1,
+        val heightIdx: Int = -1,
+        val weightIdx: Int = -1,
+        val handIdx: Int = -1
+    )
+
+    private fun resolvePlayerColumnMapping(headers: List<String>): PlayerColumnMapping {
+        val clean = headers.map {
+            it.replace('\u00A0', ' ').trim().lowercase(Locale.ROOT).replace('ё', 'е')
+        }
+        val nameIdx = clean.indexOfFirst {
+            it.contains("игрок") || it.contains("фио") || it.contains("хоккеист") ||
+                it.contains("спортсмен") || it.contains("участник") || it == "имя" ||
+                it == "фамилия" || it.contains("player")
+        }
+        val numIdx = clean.indexOfFirst {
+            it == "№" || it == "#" || it == "no" || it.contains("номер") || it == "ном"
+        }
+        val teamIdx = clean.indexOfFirst {
+            it.contains("команд") || it.contains("клуб") || it.contains("team")
+        }
+        val posIdx = clean.indexOfFirst {
+            it.contains("амплуа") || it.contains("поз") || it == "амп" || it.contains("pos")
+        }
+        val gamesIdx = clean.withIndex().firstOrNull { (idx, it) ->
+            idx != nameIdx && !it.contains("игрок") && (
+                it == "и" || it == "gp" || (it == "м" && idx > nameIdx && nameIdx >= 0) ||
+                    it == "игр" || it == "игры" || it.contains("сыгр") || it.contains("матч") || it.contains("games")
+                )
+        }?.index ?: -1
+        val hasExplicitGoals = clean.any {
+            it == "г" || it.contains("гол") || it.contains("goal") || (it.contains("шайб") && !it.contains("пропущ"))
+        }
+        val hasExplicitPim = clean.any {
+            it.contains("штр") || it.contains("штраф") || it.contains("шмин") ||
+                it == "pim" || it == "шм" || it.contains("ш/м") || it == "мин" || it.contains("penalty")
+        }
+        val goalsIdx = clean.withIndex().firstOrNull { (idx, it) ->
+            idx != nameIdx && (
+                it == "г" || it.contains("гол") || it.contains("goal") ||
+                    (it.contains("шайб") && !it.contains("пропущ")) ||
+                    (it == "ш" && !hasExplicitGoals && hasExplicitPim)
+                )
+        }?.index ?: -1
+        val assistsIdx = clean.withIndex().firstOrNull { (idx, it) ->
+            idx != nameIdx && (
+                it == "п" || it.contains("перед") || it.contains("пас") || it.contains("асс") || it.contains("assist")
+                )
+        }?.index ?: -1
+        val pointsIdx = clean.withIndex().firstOrNull { (idx, it) ->
+            idx != nameIdx && (
+                it == "о" || it == "pts" || it.contains("очк") || it.contains("г+п") ||
+                    it.contains("балл") || it.contains("points")
+                )
+        }?.index ?: -1
+        val pimIdx = clean.withIndex().firstOrNull { (idx, it) ->
+            idx != nameIdx && (
+                it.contains("штр") || it.contains("штраф") || it.contains("шмин") ||
+                    it == "pim" || it == "шм" || it.contains("ш/м") || it == "мин" ||
+                    it.contains("penalty") || (it == "ш" && !hasExplicitPim && goalsIdx != -1 && idx != goalsIdx)
+                )
+        }?.index ?: -1
+        val plusMinusIdx = clean.indexOfFirst {
+            it.contains("+/-") || it.contains("полез") || it == "±"
+        }
+        val heightIdx = clean.indexOfFirst { it.contains("рост") }
+        val weightIdx = clean.indexOfFirst { it.contains("вес") }
+        val handIdx = clean.indexOfFirst { it.contains("хват") }
+
+        return PlayerColumnMapping(
+            nameIdx = nameIdx,
+            numIdx = numIdx,
+            teamIdx = teamIdx,
+            posIdx = posIdx,
+            gamesIdx = gamesIdx,
+            goalsIdx = goalsIdx,
+            assistsIdx = assistsIdx,
+            pointsIdx = pointsIdx,
+            pimIdx = pimIdx,
+            plusMinusIdx = plusMinusIdx,
+            heightIdx = heightIdx,
+            weightIdx = weightIdx,
+            handIdx = handIdx
+        )
+    }
+
+    private fun parseStatInt(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.replace('\u00A0', ' ').trim()
+        if (cleaned == "-" || cleaned == "—" || cleaned == "–") return 0
+        return cleaned.toIntOrNull()
+            ?: Regex("""^(-?\d+)""").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    private fun parseGoalsAssistsPair(raw: String?): Pair<Int, Int>? {
+        if (raw.isNullOrBlank()) return null
+        val match = Regex("""(\d+)\s*\+\s*(\d+)""").find(raw) ?: return null
+        val g = match.groupValues[1].toIntOrNull() ?: return null
+        val a = match.groupValues[2].toIntOrNull() ?: return null
+        return g to a
+    }
+
+    private fun cleanPlayerNameAndNumber(rawName: String, explicitNumber: Int?): Pair<String, Int?> {
+        var name = rawName.replace('\u00A0', ' ').replace(Regex("""\s+"""), " ").trim()
+        var num = explicitNumber
+        val leadingNumMatch = Regex("""^(?:#|№)?\s*(\d{1,2})\s*[.)]?\s+([А-ЯЁA-Z].*)$""").find(name)
+        if (leadingNumMatch != null) {
+            if (num == null) {
+                num = leadingNumMatch.groupValues[1].toIntOrNull()
+            }
+            name = leadingNumMatch.groupValues[2].trim()
+        }
+        // Отсекаем лишний суффикс позиции/номера в скобках, если это просто дубль
+        return name to num
+    }
+
+    private fun extractTeamNameFromCellOrAnchor(cell: Element?, fallback: String): String {
+        if (cell == null) return fallback
+        val directText = cell.text().replace('\u00A0', ' ').trim()
+        if (directText.isNotBlank()) return directText
+        val imgAlt = cell.selectFirst("img")?.attr("alt")?.trim()?.ifBlank { null }
+            ?: cell.selectFirst("img")?.attr("title")?.trim()?.ifBlank { null }
+            ?: cell.attr("title").trim().ifBlank { null }
+        return imgAlt ?: fallback
+    }
+
+    private fun inferPositionFromContext(element: Element): PlayerPosition {
+        var cur: Element? = element
+        var steps = 0
+        while (cur != null && steps < 4) {
+            var prev = cur.previousElementSibling()
+            var sibSteps = 0
+            while (prev != null && sibSteps < 4) {
+                if (prev.tagName().lowercase(Locale.ROOT) in setOf("h1", "h2", "h3", "h4", "h5", "div", "p")) {
+                    val pos = parsePosition(prev.text())
+                    if (pos != PlayerPosition.UNKNOWN) return pos
+                }
+                prev = prev.previousElementSibling()
+                sibSteps++
+            }
+            cur = cur.parent()
+            steps++
+        }
+        return PlayerPosition.UNKNOWN
+    }
+
+    fun parsePlayersList(
+        html: String,
+        baseUrl: String,
+        defaultTeamName: String = "",
+        defaultDivisionName: String = "ЧЛХЛ"
+    ): List<Player> {
         val doc = Jsoup.parse(html, baseUrl)
         val headerTitle = resolveTournamentTitle(doc)
         val effectiveDivision = when {
@@ -948,164 +1295,303 @@ class ChlhlHtmlParser {
             headerTitle != null -> headerTitle
             else -> defaultDivisionName
         }
+        val effectiveTeam = defaultTeamName.ifBlank {
+            if (isTeamDetailHref(baseUrl)) resolveTeamTitle(doc).orEmpty() else ""
+        }
         val players = mutableListOf<Player>()
 
-        // 1. Стандартные HTML-таблицы статистики игроков
+        // 1. Стандартные HTML-таблицы статистики и составов игроков
         doc.select("table").forEach { table ->
-            val headers = table.select("thead th, tr:first-child th").map { it.text().trim().lowercase(Locale.ROOT) }
-            val nameIdx = headers.indexOfFirst { it.contains("игрок") || it.contains("фио") || it.contains("хоккеист") }
-            if (nameIdx == -1) return@forEach
-
-            val numIdx = headers.indexOfFirst { it == "№" || it == "#" || it.contains("номер") }
-            val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") }
-            val posIdx = headers.indexOfFirst { it.contains("амплуа") || it.contains("поз") }
-            val gamesIdx = headers.indexOfFirst { it == "и" || it.contains("игр") || it.contains("матч") }
-            val goalsIdx = headers.indexOfFirst { it == "г" || it.contains("гол") }
-            val assistsIdx = headers.indexOfFirst { it == "п" || it.contains("перед") || it.contains("пас") }
-            val pointsIdx = headers.indexOfFirst { it == "о" || it.contains("очк") }
-            val pimIdx = headers.indexOfFirst { it.contains("штр") || it.contains("штраф") }
-            val plusMinusIdx = headers.indexOfFirst { it.contains("+/-") || it.contains("полез") }
-            val heightIdx = headers.indexOfFirst { it.contains("рост") }
-            val weightIdx = headers.indexOfFirst { it.contains("вес") }
-            val handIdx = headers.indexOfFirst { it.contains("хват") }
-
+            val thHeaders = table.select("thead tr:first-child th, thead th, tr:first-child th")
+                .map { it.text().trim() }
+            val usedFirstRowTd = thHeaders.isEmpty()
+            val rawHeaders = if (usedFirstRowTd) {
+                table.select("thead tr:first-child td, tr:first-child td").map { it.text().trim() }
+            } else {
+                thHeaders
+            }
+            var mapping = resolvePlayerColumnMapping(rawHeaders)
             val rows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
-            rows.forEach { row ->
-                val cells = row.select("td")
-                if (nameIdx !in cells.indices) return@forEach
-                val nameCell = cells[nameIdx]
-                val fullName = nameCell.text().trim()
-                if (fullName.isBlank()) return@forEach
+            val actualRows = if (usedFirstRowTd && rows.isNotEmpty() && rows.first() == table.selectFirst("tr")) {
+                rows.drop(1)
+            } else {
+                rows
+            }
+            if (mapping.nameIdx == -1) {
+                // Фоллбэк: если заголовка нет или он нестандартный, ищем колонку со ссылкой /player/
+                val probeRow = actualRows.firstOrNull { it.selectFirst("a[href]") != null }
+                val probeCells = probeRow?.select("td").orEmpty()
+                val inferredNameIdx = probeCells.indexOfFirst { cell ->
+                    val a = cell.selectFirst("a[href]")
+                    a != null && isPlayerDetailHref(a.absUrl("href"))
+                }
+                if (inferredNameIdx == -1) return@forEach
+                mapping = mapping.copy(nameIdx = inferredNameIdx)
+            }
 
-                val teamName = cells.getOrNull(teamIdx)?.text()?.trim()?.ifBlank { defaultTeamName } ?: defaultTeamName
-                val goals = cells.getOrNull(goalsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
-                val assists = cells.getOrNull(assistsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
-                val points = cells.getOrNull(pointsIdx)?.text()?.trim()?.toIntOrNull() ?: (goals + assists)
-                val sourceUrl = nameCell.selectFirst("a[href]")?.absUrl("href").orEmpty()
+            actualRows.forEach { row ->
+                val cells = row.select("td")
+                if (mapping.nameIdx !in cells.indices) return@forEach
+                val nameCell = cells[mapping.nameIdx]
+                val playerAnchor = nameCell.selectFirst("a[href]")
+                val rawName = playerAnchor?.text()?.trim()?.ifBlank { nameCell.text().trim() }
+                    ?: nameCell.text().trim()
+                if (rawName.isBlank()) return@forEach
+
+                val explicitNum = cells.getOrNull(mapping.numIdx)?.text()
+                    ?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+                val (fullName, jersey) = cleanPlayerNameAndNumber(rawName, explicitNum)
+                if (fullName.length < 2) return@forEach
+
+                val teamCell = cells.getOrNull(mapping.teamIdx)
+                    ?: row.selectFirst("a[href*='/team/'], a[href*='/club/']")?.parent()
+                val teamName = extractTeamNameFromCellOrAnchor(teamCell, effectiveTeam)
+
+                var goals = parseStatInt(cells.getOrNull(mapping.goalsIdx)?.text()) ?: 0
+                var assists = parseStatInt(cells.getOrNull(mapping.assistsIdx)?.text()) ?: 0
+                val rawPointsCell = cells.getOrNull(mapping.pointsIdx)?.text()
+                val pointsPair = if (goals == 0 && assists == 0) parseGoalsAssistsPair(rawPointsCell) else null
+                if (pointsPair != null) {
+                    goals = pointsPair.first
+                    assists = pointsPair.second
+                }
+                val points = parseStatInt(rawPointsCell) ?: (goals + assists)
+                val games = parseStatInt(cells.getOrNull(mapping.gamesIdx)?.text()) ?: 0
+                val pim = parseStatInt(cells.getOrNull(mapping.pimIdx)?.text()) ?: 0
+
+                val sourceUrl = playerAnchor?.absUrl("href").orEmpty()
                 val photoUrl = row.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+                val pos = parsePosition(cells.getOrNull(mapping.posIdx)?.text())
+                    .takeIf { it != PlayerPosition.UNKNOWN }
+                    ?: inferPositionFromContext(table)
 
                 players.add(
                     Player(
                         id = stableId("player", "$fullName|$teamName"),
                         fullName = fullName,
                         photoUrl = photoUrl,
-                        jerseyNumber = cells.getOrNull(numIdx)?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() },
-                        position = parsePosition(cells.getOrNull(posIdx)?.text()),
-                        stickHand = parseStickHand(cells.getOrNull(handIdx)?.text()),
-                        heightCm = cells.getOrNull(heightIdx)?.text()?.let { extractNumber(it) },
-                        weightKg = cells.getOrNull(weightIdx)?.text()?.let { extractNumber(it) },
+                        jerseyNumber = jersey,
+                        position = pos,
+                        stickHand = parseStickHand(cells.getOrNull(mapping.handIdx)?.text()),
+                        heightCm = cells.getOrNull(mapping.heightIdx)?.text()?.let { extractNumber(it) },
+                        weightKg = cells.getOrNull(mapping.weightIdx)?.text()?.let { extractNumber(it) },
                         currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
                         currentTeamName = teamName.ifBlank { "Команда не указана" },
                         divisionId = stableId("div", effectiveDivision),
                         divisionName = effectiveDivision,
-                        gamesPlayed = cells.getOrNull(gamesIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
+                        gamesPlayed = games,
                         goals = goals,
                         assists = assists,
-                        points = points,
-                        penaltyMinutes = cells.getOrNull(pimIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
-                        plusMinus = cells.getOrNull(plusMinusIdx)?.text()?.trim()?.replace("+", "")?.toIntOrNull(),
+                        points = maxOf(points, goals + assists),
+                        penaltyMinutes = pim,
+                        plusMinus = cells.getOrNull(mapping.plusMinusIdx)?.text()?.trim()?.replace("+", "")?.toIntOrNull(),
                         sourceUrl = sourceUrl
                     )
                 )
             }
         }
 
-        // 2. JoinSport: div-таблица статистики .custom-table-stats .custom-table__line
-        doc.select(".custom-table-stats").forEach { table ->
-            val allLines = table.select(".custom-table__line")
-            if (allLines.isEmpty()) return@forEach
+        // 2. JoinSport: div-таблицы статистики и составов (.custom-table-stats, .custom-table)
+        doc.select(ChlhlSiteConfig.Selectors.JOINSPORT_STATS_TABLE).forEach { table ->
+            // Избегаем повторного обхода вложенных .custom-table
+            if (table.parents().any { it.hasClass("custom-table-stats") || it.hasClass("custom-table") }) {
+                return@forEach
+            }
+            val allLines = table.select(".custom-table__line, .custom-table__row")
+            val headDirectContainer = table.selectFirst(".custom-table__head")
+            val headerLine = table.selectFirst(
+                ".custom-table__head .custom-table__line, .custom-table__head .custom-table__row, .custom-table__line--head, .custom-table__row--head"
+            ) ?: headDirectContainer?.takeIf {
+                extractLineCellElements(it).isNotEmpty()
+            } ?: allLines.firstOrNull { line ->
+                val lineText = line.text().lowercase(Locale.ROOT)
+                lineText.contains("игрок") || lineText.contains("фио") ||
+                    lineText.contains("хоккеист") || lineText.contains("спортсмен") ||
+                    lineText.contains("участник")
+            }
 
-            val headerLine = table.selectFirst(".custom-table__head .custom-table__line, .custom-table__line--head")
-                ?: allLines.firstOrNull { line ->
-                    val lineText = line.text().lowercase(Locale.ROOT)
-                    lineText.contains("игрок") || lineText.contains("фио") || lineText.contains("хоккеист")
-                }
+            val headers = headerLine?.let { extractLineCellTexts(it) }.orEmpty()
+            var mapping = resolvePlayerColumnMapping(headers)
 
-            val headers = headerLine?.let { extractLineCellTexts(it) }?.map { it.lowercase(Locale.ROOT) }.orEmpty()
-            val nameIdx = headers.indexOfFirst { it.contains("игрок") || it.contains("фио") || it.contains("хоккеист") }
-            val numIdx = headers.indexOfFirst { it == "№" || it == "#" || it.contains("номер") }
-            val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") }
-            val posIdx = headers.indexOfFirst { it.contains("амплуа") || it.contains("поз") }
-            val gamesIdx = headers.indexOfFirst { it == "и" || it.contains("игр") || it.contains("матч") }
-            val goalsIdx = headers.indexOfFirst { it == "г" || it.contains("гол") }
-            val assistsIdx = headers.indexOfFirst { it == "п" || it.contains("перед") || it.contains("пас") }
-            val pointsIdx = headers.indexOfFirst { it == "о" || it.contains("очк") }
-            val pimIdx = headers.indexOfFirst { it.contains("штр") || it.contains("штраф") }
+            // Если заголовка нет, но строки содержат игроков или статистику — используем data-атрибуты / классы ячеек
+            val bodyLines = allLines.filterNot { line ->
+                line == headerLine ||
+                    line.hasClass("custom-table__line--head") ||
+                    line.hasClass("custom-table__row--head") ||
+                    line.parents().any { it.hasClass("custom-table__head") }
+            }
 
-            allLines.forEach { line ->
-                if (line == headerLine || line.hasClass("custom-table__line--head")) return@forEach
+            bodyLines.forEach { line ->
                 val cellEls = extractLineCellElements(line)
-                val playerAnchor = line.selectFirst("a[href*='/player/'], .custom-table__player a, .player-name a")
-                val fullName = when {
-                    nameIdx in cellEls.indices -> cellEls[nameIdx].selectFirst("a[href*='/player/']")?.text()?.trim()
-                        ?: cellEls[nameIdx].text().trim()
+                val playerAnchor = line.selectFirst("a[href*='/player/'], a[href*='/players/'], .custom-table__player a, .player-name a")
+                    ?: line.selectFirst("a[href]")?.takeIf { isPlayerDetailHref(it.absUrl("href")) }
+
+                val rawName = when {
+                    mapping.nameIdx in cellEls.indices -> {
+                        cellEls[mapping.nameIdx].selectFirst("a[href]")?.text()?.trim()?.ifBlank { null }
+                            ?: cellEls[mapping.nameIdx].selectFirst(".name, .player-name, span")?.text()?.trim()?.ifBlank { null }
+                            ?: cellEls[mapping.nameIdx].text().trim()
+                    }
                     playerAnchor != null -> playerAnchor.text().trim()
-                    else -> ""
+                    else -> {
+                        cellEls.firstOrNull { cell ->
+                            val cls = cell.className().lowercase(Locale.ROOT)
+                            cls.contains("player") || cls.contains("name") || cls.contains("fio")
+                        }?.text()?.trim().orEmpty()
+                    }
                 }
-                if (fullName.isBlank()) return@forEach
+                if (rawName.isBlank()) return@forEach
+
+                // Определяем ячейки по BEM-классам / data-атрибутам, если в шапке индекс не найден
+                fun findCellByHints(explicitIdx: Int, vararg keywords: String): Element? {
+                    if (explicitIdx in cellEls.indices) return cellEls[explicitIdx]
+                    return cellEls.firstOrNull { cell ->
+                        val meta = "${cell.className()} ${cell.attr("data-title")} ${cell.attr("data-label")} ${cell.attr("title")}"
+                            .lowercase(Locale.ROOT)
+                        keywords.any { meta.contains(it) }
+                    }
+                }
+
+                val numCell = findCellByHints(mapping.numIdx, "--num", "--number", "номер")
+                val explicitNum = numCell?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+                    ?: line.selectFirst(".custom-table__num, .jersey-number, .number")?.text()
+                        ?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+                val (fullName, jersey) = cleanPlayerNameAndNumber(rawName, explicitNum)
+                if (fullName.length < 2) return@forEach
 
                 val teamAnchor = line.selectFirst("a[href*='/team/'], a[href*='/club/'], .team-name")
-                val teamName = (if (teamIdx in cellEls.indices) cellEls[teamIdx].text().trim() else teamAnchor?.text()?.trim().orEmpty())
-                    .ifBlank { defaultTeamName }
-                val goals = cellEls.getOrNull(goalsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
-                val assists = cellEls.getOrNull(assistsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
-                val points = cellEls.getOrNull(pointsIdx)?.text()?.trim()?.toIntOrNull() ?: (goals + assists)
+                val teamCell = findCellByHints(mapping.teamIdx, "--team", "--club", "команд", "клуб")
+                    ?: teamAnchor?.parent()
+                val teamName = extractTeamNameFromCellOrAnchor(teamCell, effectiveTeam)
+
+                var games = parseStatInt(findCellByHints(mapping.gamesIdx, "--games", "--matches", "--gp", "игр", "матч")?.text())
+                var goals = parseStatInt(findCellByHints(mapping.goalsIdx, "--goals", "--goal", "гол", "шайб")?.text())
+                var assists = parseStatInt(findCellByHints(mapping.assistsIdx, "--assists", "--passes", "перед", "пас")?.text())
+                var points = parseStatInt(findCellByHints(mapping.pointsIdx, "--points", "--pts", "очк")?.text())
+                var pim = parseStatInt(findCellByHints(mapping.pimIdx, "--pim", "--penalty", "--foul", "штр", "штраф")?.text())
+
+                // Фоллбэк для таблиц без шапки и BEM-суффиксов: числовые ячейки в конце строки [И, Г, П, О, ШТР]
+                if (games == null && goals == null && assists == null && points == null) {
+                    val nameCellEl = cellEls.getOrNull(mapping.nameIdx) ?: playerAnchor?.parent()
+                    val nameCellPos = if (nameCellEl != null) cellEls.indexOf(nameCellEl) else -1
+                    val numericTail = cellEls.drop((nameCellPos + 1).coerceAtLeast(0))
+                        .mapNotNull { parseStatInt(it.text()) }
+                    when {
+                        numericTail.size >= 5 -> {
+                            games = numericTail[0]
+                            goals = numericTail[1]
+                            assists = numericTail[2]
+                            points = numericTail[3]
+                            pim = numericTail[4]
+                        }
+                        numericTail.size == 4 -> {
+                            games = numericTail[0]
+                            goals = numericTail[1]
+                            assists = numericTail[2]
+                            points = numericTail[3]
+                        }
+                        numericTail.size == 3 -> {
+                            if (numericTail[0] + numericTail[1] == numericTail[2]) {
+                                goals = numericTail[0]
+                                assists = numericTail[1]
+                                points = numericTail[2]
+                            } else {
+                                games = numericTail[0]
+                                goals = numericTail[1]
+                                assists = numericTail[2]
+                            }
+                        }
+                    }
+                }
+
+                val finalGoals = goals ?: 0
+                val finalAssists = assists ?: 0
+                val finalPoints = maxOf(points ?: (finalGoals + finalAssists), finalGoals + finalAssists)
                 val sourceUrl = playerAnchor?.absUrl("href").orEmpty()
                 val photoUrl = line.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+                val posCellText = findCellByHints(mapping.posIdx, "--pos", "--amp", "амплуа")?.text()
+                val pos = parsePosition(posCellText)
+                    .takeIf { it != PlayerPosition.UNKNOWN }
+                    ?: inferPositionFromContext(table)
 
                 players.add(
                     Player(
                         id = stableId("player", "$fullName|$teamName"),
                         fullName = fullName,
                         photoUrl = photoUrl,
-                        jerseyNumber = cellEls.getOrNull(numIdx)?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() },
-                        position = parsePosition(cellEls.getOrNull(posIdx)?.text()),
+                        jerseyNumber = jersey,
+                        position = pos,
                         currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
                         currentTeamName = teamName.ifBlank { "Команда не указана" },
                         divisionId = stableId("div", effectiveDivision),
                         divisionName = effectiveDivision,
-                        gamesPlayed = cellEls.getOrNull(gamesIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
-                        goals = goals,
-                        assists = assists,
-                        points = points,
-                        penaltyMinutes = cellEls.getOrNull(pimIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
+                        gamesPlayed = games ?: 0,
+                        goals = finalGoals,
+                        assists = finalAssists,
+                        points = finalPoints,
+                        penaltyMinutes = pim ?: 0,
                         sourceUrl = sourceUrl
                     )
                 )
             }
         }
 
-        // 3. JoinSport: карточки игроков .players-cards__item
-        doc.select(ChlhlSiteConfig.Selectors.JOINSPORT_STATS_CARD).forEach { card ->
-            val nameEl = card.selectFirst(".players-cards__name, .player-name, a[href*='/player/'], h3, h4, .name, .title")
-            val fullName = nameEl?.text()?.trim().orEmpty()
-            if (fullName.isBlank()) return@forEach
+        // 3. JoinSport и стандартные карточки игроков (.players-cards__item, .blk-tplayers__item, .player-card и т.п.)
+        val cardSelectors = "${ChlhlSiteConfig.Selectors.JOINSPORT_STATS_CARD}, ${ChlhlSiteConfig.Selectors.PLAYER_CARD}"
+        doc.select(cardSelectors).forEach { card ->
+            val nameEl = card.selectFirst(
+                ".players-cards__name, .blk-tplayers__name, .player-name, a[href*='/player/'], a[href*='/players/'], h3, h4, .name, .title, strong"
+            )
+            val rawName = nameEl?.text()?.trim().orEmpty()
+            if (rawName.isBlank()) return@forEach
 
-            val teamName = card.selectFirst(".players-cards__team, .team-name, a[href*='/team/'], a[href*='/club/']")
-                ?.text()?.trim()?.ifBlank { defaultTeamName } ?: defaultTeamName
-            val jersey = card.selectFirst(".players-cards__num, .players-cards__number, .jersey-number, .number")
+            val explicitJersey = card.selectFirst(".players-cards__num, .players-cards__number, .blk-tplayers__num, .jersey-number, .number, .num")
                 ?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
-            val position = parsePosition(card.selectFirst(".players-cards__amp, .players-cards__pos, .position, .amp")?.text())
+            val (fullName, jersey) = cleanPlayerNameAndNumber(rawName, explicitJersey)
+            if (fullName.length < 2) return@forEach
+
+            val teamEl = card.selectFirst(".players-cards__team, .team-name, a[href*='/team/'], a[href*='/club/']")
+            val teamName = extractTeamNameFromCellOrAnchor(teamEl, effectiveTeam)
+
+            val position = parsePosition(
+                card.selectFirst(".players-cards__amp, .players-cards__pos, .blk-tplayers__amp, .blk-tplayers__pos, .position, .amp")?.text()
+            ).takeIf { it != PlayerPosition.UNKNOWN } ?: inferPositionFromContext(card)
+
             val photoUrl = card.selectFirst("img")?.absUrl("src")?.ifBlank { null }
-            val sourceUrl = card.selectFirst("a[href*='/player/'], a[href]")?.absUrl("href").orEmpty()
+            val sourceUrl = card.selectFirst("a[href*='/player/'], a[href*='/players/']")?.absUrl("href")
+                ?: if (card.tagName() == "a" && isPlayerDetailHref(card.absUrl("href"))) card.absUrl("href")
+                else card.selectFirst("a[href]")?.absUrl("href")?.takeIf { isPlayerDetailHref(it) }
+                ?: ""
 
             val statMap = mutableMapOf<String, Int>()
-            card.select(".players-cards__stat, .stat-item, li").forEach { statEl ->
+            card.select(".players-cards__stat, .stat-item, .player-stat, .players-cards__col, .players-cards__row, .players-cards__info > div, li, dl > div").forEach { statEl ->
                 val text = statEl.text().trim()
-                val label = statEl.selectFirst(".label, span:first-child")?.text()?.trim()?.lowercase(Locale.ROOT)
-                    ?: text.lowercase(Locale.ROOT)
-                val value = extractNumber(text) ?: return@forEach
+                val label = (statEl.selectFirst(".label, .name, .title, dt, span:first-child")?.text()?.trim() ?: text)
+                    .lowercase(Locale.ROOT)
+                val value = parseStatInt(statEl.selectFirst(".value, .val, .count, dd, b, strong, span:last-child")?.text())
+                    ?: extractNumber(text)
+                    ?: return@forEach
                 when {
-                    label.contains("игр") || label.startsWith("и ") || label == "и" -> statMap["g_played"] = value
-                    label.contains("гол") || label.startsWith("г ") || label == "г" -> statMap["goals"] = value
-                    label.contains("перед") || label.contains("пас") || label.startsWith("п ") || label == "п" -> statMap["assists"] = value
-                    label.contains("очк") || label.startsWith("о ") || label == "о" -> statMap["points"] = value
-                    label.contains("штр") -> statMap["pim"] = value
+                    label.contains("игр") || label.contains("матч") || label.startsWith("и ") || label == "и" || label.startsWith("и:") ->
+                        statMap["g_played"] = value
+                    label.contains("гол") || label.contains("шайб") || label.startsWith("г ") || label == "г" || label.startsWith("г:") ->
+                        statMap["goals"] = value
+                    label.contains("перед") || label.contains("пас") || label.startsWith("п ") || label == "п" || label.startsWith("п:") ->
+                        statMap["assists"] = value
+                    label.contains("очк") || label.startsWith("о ") || label == "о" || label.startsWith("о:") ->
+                        statMap["points"] = value
+                    label.contains("штр") || label.contains("штраф") || label == "ш" || label.startsWith("ш:") ->
+                        statMap["pim"] = value
                 }
             }
-            val goals = statMap["goals"] ?: 0
-            val assists = statMap["assists"] ?: 0
-            val points = statMap["points"] ?: (goals + assists)
+            val goals = statMap["goals"] ?: card.attr("data-goals").toIntOrNull() ?: 0
+            val assists = statMap["assists"] ?: card.attr("data-assists").toIntOrNull() ?: 0
+            val points = maxOf(
+                statMap["points"] ?: card.attr("data-points").toIntOrNull() ?: (goals + assists),
+                goals + assists
+            )
+            val games = statMap["g_played"] ?: card.attr("data-games").toIntOrNull() ?: 0
+            val pim = statMap["pim"] ?: card.attr("data-pim").toIntOrNull() ?: 0
 
             players.add(
                 Player(
@@ -1118,23 +1604,83 @@ class ChlhlHtmlParser {
                     currentTeamName = teamName.ifBlank { "Команда не указана" },
                     divisionId = stableId("div", effectiveDivision),
                     divisionName = effectiveDivision,
-                    gamesPlayed = statMap["g_played"] ?: 0,
+                    gamesPlayed = games,
                     goals = goals,
                     assists = assists,
                     points = points,
-                    penaltyMinutes = statMap["pim"] ?: 0,
+                    penaltyMinutes = pim,
                     sourceUrl = sourceUrl
                 )
             )
         }
 
-        return players.distinctBy { it.id }
+        // 4. Универсальный сбор ссылок на игроков в составах команд (любая кастомная вёрстка со ссылками /player/...)
+        val existingSourceUrls = players.mapNotNull { it.sourceUrl.takeIf { url -> url.isNotBlank() }?.substringBefore('?')?.trimEnd('/') }.toMutableSet()
+        doc.select("a[href]").forEach { anchor ->
+            val href = anchor.absUrl("href").trim()
+            if (href.isBlank() || !isPlayerDetailHref(href)) return@forEach
+            val normHref = href.substringBefore('?').trimEnd('/')
+            if (normHref in existingSourceUrls) return@forEach
+
+            // Игнорируем навигацию, протоколы матчей и календарь
+            val ignoredAncestor = anchor.parents().any { parent ->
+                val tag = parent.tagName().lowercase(Locale.ROOT)
+                val cls = parent.className().lowercase(Locale.ROOT)
+                tag in setOf("nav", "header", "footer") ||
+                    cls.contains("protocol") || cls.contains("match-event") ||
+                    cls.contains("blk-tcalendar") || cls.contains("calendar")
+            }
+            if (ignoredAncestor) return@forEach
+
+            val container = anchor.parents().firstOrNull { parent ->
+                val tag = parent.tagName().lowercase(Locale.ROOT)
+                val cls = parent.className().lowercase(Locale.ROOT)
+                tag == "tr" || tag == "li" || cls.contains("item") || cls.contains("card") ||
+                    cls.contains("player") || cls.contains("line") || cls.contains("row")
+            } ?: anchor
+
+            val rawText = anchor.text().trim().ifBlank {
+                container.selectFirst(".name, .player-name, strong, h3, h4")?.text()?.trim().orEmpty()
+            }
+            val explicitJersey = container.selectFirst(".num, .number, .jersey, [class*='__num']")
+                ?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+            val (fullName, jersey) = cleanPlayerNameAndNumber(rawText, explicitJersey)
+            if (fullName.length < 3 || fullName.all { it.isDigit() }) return@forEach
+
+            val teamAnchor = container.selectFirst("a[href*='/team/'], a[href*='/club/']")
+            val teamName = extractTeamNameFromCellOrAnchor(teamAnchor?.parent() ?: teamAnchor, effectiveTeam)
+            val pos = parsePosition(
+                container.selectFirst(".pos, .amp, [class*='__pos'], [class*='__amp']")?.text()
+            ).takeIf { it != PlayerPosition.UNKNOWN } ?: inferPositionFromContext(container)
+            val photoUrl = container.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+
+            existingSourceUrls.add(normHref)
+            players.add(
+                Player(
+                    id = stableId("player", "$fullName|$teamName"),
+                    fullName = fullName,
+                    photoUrl = photoUrl,
+                    jerseyNumber = jersey,
+                    position = pos,
+                    currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
+                    currentTeamName = teamName.ifBlank { "Команда не указана" },
+                    divisionId = stableId("div", effectiveDivision),
+                    divisionName = effectiveDivision,
+                    sourceUrl = href
+                )
+            )
+        }
+
+        return mergePlayers(players)
     }
 
     private fun extractLineCellElements(line: Element): List<Element> {
-        val explicitCells = line.select("> .custom-table__cell, > .custom-table__col")
+        val children = line.children()
+        val explicitCells = children.filter {
+            it.hasClass("custom-table__cell") || it.hasClass("custom-table__col")
+        }
         if (explicitCells.isNotEmpty()) return explicitCells
-        return line.children().toList()
+        return children.toList()
     }
 
     private fun extractLineCellTexts(line: Element): List<String> {
@@ -1144,24 +1690,28 @@ class ChlhlHtmlParser {
     fun parsePlayerProfile(html: String, baseUrl: String, existing: Player? = null): Player? {
         val doc = Jsoup.parse(html, baseUrl)
         val root = doc.selectFirst(ChlhlSiteConfig.Selectors.PLAYER_PROFILE_ROOT) ?: doc
-        val fullName = root.selectFirst("h1, .player-name")?.text()?.trim()
+        val fullName = root.selectFirst(".blk-playerheader__title, .player-header__title, h1, .player-name")
+            ?.text()?.trim()
             ?.ifBlank { existing?.fullName } ?: existing?.fullName ?: return null
 
         val fields = extractKeyValueFields(root)
 
-        val number = root.selectFirst(".jersey-number, .player-number")?.text()
+        val number = root.selectFirst(".jersey-number, .player-number, .blk-playerheader__num")?.text()
             ?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
             ?: fields["номер"]?.let { extractNumber(it) }
+            ?: fields["игровой номер"]?.let { extractNumber(it) }
             ?: existing?.jerseyNumber
 
-        val teamName = root.selectFirst(".player-team, .current-team")?.text()?.trim()
+        val teamName = root.selectFirst(".player-team, .current-team, .blk-playerheader__team, a[href*='/team/'], a[href*='/club/']")
+            ?.text()?.trim()
             ?.ifBlank { null }
             ?: fields["команда"]
             ?: existing?.currentTeamName
             ?: "Команда не указана"
 
         val position = parsePosition(
-            root.selectFirst(".player-position")?.text() ?: fields["амплуа"]
+            root.selectFirst(".player-position, .blk-playerheader__pos")?.text()
+                ?: fields["амплуа"] ?: fields["позиция"]
         ).takeIf { it != PlayerPosition.UNKNOWN } ?: existing?.position ?: PlayerPosition.UNKNOWN
 
         val stickHand = parseStickHand(
@@ -1175,30 +1725,64 @@ class ChlhlHtmlParser {
         val birthDate = (root.selectFirst(".birth-date")?.text() ?: fields["дата рождения"])?.trim()
             ?: existing?.birthDate
         val age = fields["возраст"]?.let { extractNumber(it) } ?: existing?.age
-        val sportStatus = fields["статус"] ?: fields["разряд"] ?: existing?.sportStatus
-        val photoUrl = root.selectFirst(".player-photo img, .avatar img")?.absUrl("src")?.ifBlank { null }
+        val sportStatus = fields["статус"] ?: fields["разряд"] ?: fields["спортивный статус"] ?: existing?.sportStatus
+        val photoUrl = root.selectFirst(".player-photo img, .avatar img, .blk-playerheader img")?.absUrl("src")?.ifBlank { null }
             ?: existing?.photoUrl
 
-        val careerHistory = parseCareerHistory(root).ifEmpty { existing?.careerHistory.orEmpty() }
+        val careerHistory = parseCareerHistory(root, fallbackTeamName = teamName)
+            .ifEmpty { existing?.careerHistory.orEmpty() }
         val achievements = parseAchievements(root).ifEmpty { existing?.achievements.orEmpty() }
         val recentGames = parseRecentGames(root).ifEmpty { existing?.recentGames.orEmpty() }
 
-        val gamesPlayed = fields["игры"]?.let { extractNumber(it) }
-            ?: fields["матчи"]?.let { extractNumber(it) }
+        // Также проверяем таблицы/блоки .custom-table-stats на странице игрока
+        val statsFromCustomTables = parsePlayersList(
+            html = html,
+            baseUrl = baseUrl,
+            defaultTeamName = teamName.takeUnless { it == "Команда не указана" }.orEmpty(),
+            defaultDivisionName = existing?.divisionName ?: "ЧЛХЛ"
+        )
+        val selfStat = statsFromCustomTables.firstOrNull()
+
+        val explicitGames = (fields["игры"] ?: fields["игр"] ?: fields["матчи"])?.let { extractNumber(it) }
+        val gamesPlayed = explicitGames
+            ?: selfStat?.gamesPlayed?.takeIf { it > 0 }
+            ?: careerHistory.firstOrNull()?.gamesPlayed?.takeIf { it > 0 }
             ?: careerHistory.sumOf { it.gamesPlayed }.takeIf { it > 0 }
-            ?: existing?.gamesPlayed ?: 0
-        val goals = fields["голы"]?.let { extractNumber(it) }
+            ?: existing?.gamesPlayed
+            ?: 0
+
+        val explicitGoals = (fields["голы"] ?: fields["шайбы"])?.let { extractNumber(it) }
+        val goals = explicitGoals
+            ?: selfStat?.goals?.takeIf { it > 0 }
+            ?: careerHistory.firstOrNull()?.goals?.takeIf { it > 0 }
             ?: careerHistory.sumOf { it.goals }.takeIf { it > 0 }
-            ?: existing?.goals ?: 0
-        val assists = fields["передачи"]?.let { extractNumber(it) }
+            ?: existing?.goals
+            ?: 0
+
+        val explicitAssists = (fields["передачи"] ?: fields["пасы"])?.let { extractNumber(it) }
+        val assists = explicitAssists
+            ?: selfStat?.assists?.takeIf { it > 0 }
+            ?: careerHistory.firstOrNull()?.assists?.takeIf { it > 0 }
             ?: careerHistory.sumOf { it.assists }.takeIf { it > 0 }
-            ?: existing?.assists ?: 0
-        val points = fields["очки"]?.let { extractNumber(it) }
+            ?: existing?.assists
+            ?: 0
+
+        val explicitPoints = fields["очки"]?.let { extractNumber(it) }
+        val points = explicitPoints
             ?: (goals + assists).takeIf { it > 0 }
-            ?: existing?.points ?: 0
-        val penaltyMinutes = (fields["штраф"] ?: fields["штр"])?.let { extractNumber(it) }
+            ?: selfStat?.points?.takeIf { it > 0 }
+            ?: careerHistory.firstOrNull()?.points?.takeIf { it > 0 }
+            ?: existing?.points
+            ?: 0
+
+        val explicitPim = (fields["штраф"] ?: fields["штр"] ?: fields["штрафные минуты"])?.let { extractNumber(it) }
+        val penaltyMinutes = explicitPim
+            ?: selfStat?.penaltyMinutes?.takeIf { it > 0 }
+            ?: careerHistory.firstOrNull()?.penaltyMinutes?.takeIf { it > 0 }
             ?: careerHistory.sumOf { it.penaltyMinutes }.takeIf { it > 0 }
-            ?: existing?.penaltyMinutes ?: 0
+            ?: existing?.penaltyMinutes
+            ?: 0
+
         val plusMinus = fields["+/-"]?.replace("+", "")?.trim()?.toIntOrNull() ?: existing?.plusMinus
 
         val goalsAgainst = fields["пропущено"]?.let { extractNumber(it) } ?: existing?.goalsAgainst
@@ -1220,7 +1804,7 @@ class ChlhlHtmlParser {
             birthDate = birthDate,
             age = age,
             sportStatus = sportStatus,
-            currentTeamId = stableId("team", teamName),
+            currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
             currentTeamName = teamName,
             divisionId = existing?.divisionId ?: stableId("div", "ЧЛХЛ"),
             divisionName = existing?.divisionName ?: "ЧЛХЛ",
@@ -1252,9 +1836,11 @@ class ChlhlHtmlParser {
                 if (key.isNotBlank() && value.isNotBlank()) map[key] = value
             }
         }
-        root.select(".player-meta li, .bio-item, .stat-item, .info-row").forEach { item ->
-            val label = item.selectFirst(".label, .meta-key, strong, span:first-child")?.text()?.trim()?.trimEnd(':')
-            val value = item.selectFirst(".value, .meta-value, span:last-child")?.text()?.trim()
+        root.select(
+            ".player-meta li, .bio-item, .stat-item, .info-row, .blk-playerinfo__item, .player-info__item, .blk-playerstats__item, .player-stats__item"
+        ).forEach { item ->
+            val label = item.selectFirst(".label, .meta-key, .title, strong, span:first-child")?.text()?.trim()?.trimEnd(':')
+            val value = item.selectFirst(".value, .meta-value, .val, span:last-child")?.text()?.trim()
             if (!label.isNullOrBlank() && !value.isNullOrBlank() && label != value) {
                 map[label.lowercase(Locale.ROOT)] = value
             } else {
@@ -1267,41 +1853,57 @@ class ChlhlHtmlParser {
         return map
     }
 
-    private fun parseCareerHistory(root: Element): List<PlayerCareerEntry> {
+    private fun parseCareerHistory(root: Element, fallbackTeamName: String = ""): List<PlayerCareerEntry> {
         val entries = mutableListOf<PlayerCareerEntry>()
-        val table = root.selectFirst(ChlhlSiteConfig.Selectors.PLAYER_CAREER_TABLE) ?: return emptyList()
-        val headers = table.select("thead th, tr:first-child th").map { it.text().trim().lowercase(Locale.ROOT) }
-        val seasonIdx = headers.indexOfFirst { it.contains("сезон") }
-        val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") }
-        if (teamIdx == -1) return emptyList()
+        val candidateTables = root.select("${ChlhlSiteConfig.Selectors.PLAYER_CAREER_TABLE}, table")
+            .distinct()
+        for (table in candidateTables) {
+            val thHeaders = table.select("thead th, tr:first-child th").map { it.text().trim().lowercase(Locale.ROOT) }
+            val headers = thHeaders.ifEmpty {
+                table.select("tr:first-child td").map { it.text().trim().lowercase(Locale.ROOT) }
+            }
+            val seasonIdx = headers.indexOfFirst { it.contains("сезон") }
+            val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") }
+            val divIdx = headers.indexOfFirst { it.contains("дивизион") || it.contains("турнир") || it.contains("лига") }
+            val gamesIdx = headers.indexOfFirst { it == "и" || it.contains("матч") || it.contains("игр") }
+            val goalsIdx = headers.indexOfFirst { it == "г" || it.contains("гол") }
+            val assistsIdx = headers.indexOfFirst { it == "п" || it.contains("перед") || it.contains("пас") }
+            val pointsIdx = headers.indexOfFirst { it == "о" || it.contains("очк") }
+            val pimIdx = headers.indexOfFirst { it.contains("штр") || it == "ш" }
 
-        val divIdx = headers.indexOfFirst { it.contains("дивизион") || it.contains("турнир") }
-        val gamesIdx = headers.indexOfFirst { it == "и" || it.contains("матч") || it.contains("игр") }
-        val goalsIdx = headers.indexOfFirst { it == "г" || it.contains("гол") }
-        val assistsIdx = headers.indexOfFirst { it == "п" || it.contains("перед") }
-        val pointsIdx = headers.indexOfFirst { it == "о" || it.contains("очк") }
-        val pimIdx = headers.indexOfFirst { it.contains("штр") }
+            val isCareerOrStatTable = (teamIdx != -1 || seasonIdx != -1 || divIdx != -1) &&
+                (gamesIdx != -1 || goalsIdx != -1 || pointsIdx != -1)
+            if (!isCareerOrStatTable) continue
 
-        val rows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
-        rows.forEach { row ->
-            val cells = row.select("td")
-            val teamName = cells.getOrNull(teamIdx)?.text()?.trim().orEmpty()
-            if (teamName.isBlank()) return@forEach
-            val goals = cells.getOrNull(goalsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
-            val assists = cells.getOrNull(assistsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
-            entries.add(
-                PlayerCareerEntry(
-                    season = cells.getOrNull(seasonIdx)?.text()?.trim().orEmpty(),
-                    teamName = teamName,
-                    teamId = stableId("team", teamName),
-                    divisionName = cells.getOrNull(divIdx)?.text()?.trim().orEmpty(),
-                    gamesPlayed = cells.getOrNull(gamesIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
-                    goals = goals,
-                    assists = assists,
-                    points = cells.getOrNull(pointsIdx)?.text()?.trim()?.toIntOrNull() ?: (goals + assists),
-                    penaltyMinutes = cells.getOrNull(pimIdx)?.text()?.trim()?.toIntOrNull() ?: 0
+            val rawRows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
+            val rows = if (thHeaders.isEmpty() && rawRows.isNotEmpty() && rawRows.first() == table.selectFirst("tr")) {
+                rawRows.drop(1)
+            } else {
+                rawRows
+            }
+            rows.forEach { row ->
+                val cells = row.select("td")
+                val teamName = cells.getOrNull(teamIdx)?.text()?.trim()?.ifBlank { fallbackTeamName }
+                    ?: fallbackTeamName
+                if (teamName.isBlank() || teamName == "Команда не указана") return@forEach
+                val goals = parseStatInt(cells.getOrNull(goalsIdx)?.text()) ?: 0
+                val assists = parseStatInt(cells.getOrNull(assistsIdx)?.text()) ?: 0
+                val points = parseStatInt(cells.getOrNull(pointsIdx)?.text()) ?: (goals + assists)
+                entries.add(
+                    PlayerCareerEntry(
+                        season = cells.getOrNull(seasonIdx)?.text()?.trim().orEmpty(),
+                        teamName = teamName,
+                        teamId = stableId("team", teamName),
+                        divisionName = cells.getOrNull(divIdx)?.text()?.trim().orEmpty(),
+                        gamesPlayed = parseStatInt(cells.getOrNull(gamesIdx)?.text()) ?: 0,
+                        goals = goals,
+                        assists = assists,
+                        points = maxOf(points, goals + assists),
+                        penaltyMinutes = parseStatInt(cells.getOrNull(pimIdx)?.text()) ?: 0
+                    )
                 )
-            )
+            }
+            if (entries.isNotEmpty()) break
         }
         return entries
     }
@@ -1331,6 +1933,177 @@ class ChlhlHtmlParser {
                 penaltyMinutes = cells.getOrNull(4)?.text()?.trim()?.toIntOrNull() ?: 0
             )
         }
+    }
+
+    /**
+     * Объединяет записи игроков из разных источников (состав команды + таблицы статистики + профиль),
+     * сопоставляя по ID, URL профиля и нормализованному ФИО (в т.ч. при отсутствии команды на странице /stats).
+     */
+    fun mergePlayers(players: List<Player>, knownTeams: List<Team> = emptyList()): List<Player> {
+        if (players.isEmpty()) return emptyList()
+
+        val teamById = knownTeams.associateBy { it.id }
+        val teamByNormName = knownTeams.associateBy { normalizeLookupKey(it.name) }
+
+        fun isUnknownTeam(teamName: String, teamId: String): Boolean {
+            val clean = teamName.trim().lowercase(Locale.ROOT)
+            return clean.isBlank() || clean == "команда не указана" || clean == "unknown" ||
+                teamId == stableId("team", "unknown")
+        }
+
+        fun resolveKnownTeam(rawTeamName: String, rawTeamId: String): Team? {
+            if (rawTeamId in teamById) return teamById[rawTeamId]
+            val norm = normalizeLookupKey(rawTeamName)
+            if (norm.isBlank()) return null
+            teamByNormName[norm]?.let { return it }
+            val withoutHk = norm.removePrefix("хк ").trim()
+            return teamByNormName.values.firstOrNull { candidate ->
+                val candNorm = normalizeLookupKey(candidate.name).removePrefix("хк ").trim()
+                candNorm == withoutHk && candNorm.isNotBlank()
+            }
+        }
+
+        fun normSourceUrl(url: String): String =
+            url.trim().substringBefore('?').substringBefore('#').trimEnd('/').lowercase(Locale.ROOT)
+
+        fun nameTokenSignature(fullName: String): String =
+            normalizeLookupKey(fullName)
+                .split(' ')
+                .filter { it.isNotBlank() }
+                .sorted()
+                .joinToString(" ")
+
+        // Индексируем нормализованных игроков
+        val merged = mutableListOf<Player>()
+        val indexById = hashMapOf<String, Int>()
+        val indexBySourceUrl = hashMapOf<String, Int>()
+        val indexByNameAndTeam = hashMapOf<String, Int>()
+        val indicesByNameSig = hashMapOf<String, MutableList<Int>>()
+
+        fun combinePlayerRecords(a: Player, b: Player): Player {
+            val aHasTeam = !isUnknownTeam(a.currentTeamName, a.currentTeamId)
+            val bHasTeam = !isUnknownTeam(b.currentTeamName, b.currentTeamId)
+            val teamName = when {
+                aHasTeam -> a.currentTeamName
+                bHasTeam -> b.currentTeamName
+                else -> "Команда не указана"
+            }
+            val teamId = when {
+                aHasTeam -> a.currentTeamId
+                bHasTeam -> b.currentTeamId
+                else -> stableId("team", "unknown")
+            }
+            val fullName = if (a.fullName.length >= b.fullName.length) a.fullName else b.fullName
+            val divName = if (!ChlhlSiteConfig.isGenericDivisionName(a.divisionName)) a.divisionName else b.divisionName
+            val divId = if (!ChlhlSiteConfig.isGenericDivisionName(a.divisionName)) a.divisionId else b.divisionId
+            val goals = maxOf(a.goals, b.goals)
+            val assists = maxOf(a.assists, b.assists)
+            val points = maxOf(maxOf(a.points, b.points), goals + assists)
+            val finalId = if (teamName == "Команда не указана") {
+                a.id
+            } else {
+                stableId("player", "$fullName|$teamName")
+            }
+
+            return a.copy(
+                id = finalId,
+                fullName = fullName,
+                photoUrl = a.photoUrl ?: b.photoUrl,
+                jerseyNumber = a.jerseyNumber ?: b.jerseyNumber,
+                position = if (a.position != PlayerPosition.UNKNOWN) a.position else b.position,
+                stickHand = if (a.stickHand != StickHand.UNKNOWN) a.stickHand else b.stickHand,
+                heightCm = a.heightCm ?: b.heightCm,
+                weightKg = a.weightKg ?: b.weightKg,
+                birthDate = a.birthDate ?: b.birthDate,
+                age = a.age ?: b.age,
+                sportStatus = a.sportStatus ?: b.sportStatus,
+                currentTeamId = teamId,
+                currentTeamName = teamName,
+                divisionId = divId,
+                divisionName = divName,
+                gamesPlayed = maxOf(a.gamesPlayed, b.gamesPlayed),
+                goals = goals,
+                assists = assists,
+                points = points,
+                penaltyMinutes = maxOf(a.penaltyMinutes, b.penaltyMinutes),
+                plusMinus = a.plusMinus ?: b.plusMinus,
+                goalsAgainst = a.goalsAgainst ?: b.goalsAgainst,
+                goalsAgainstAvg = a.goalsAgainstAvg ?: b.goalsAgainstAvg,
+                savePercentage = a.savePercentage ?: b.savePercentage,
+                shutouts = a.shutouts ?: b.shutouts,
+                careerHistory = a.careerHistory.ifEmpty { b.careerHistory },
+                achievements = a.achievements.ifEmpty { b.achievements },
+                recentGames = a.recentGames.ifEmpty { b.recentGames },
+                sourceUrl = a.sourceUrl.ifBlank { b.sourceUrl }
+            )
+        }
+
+        for (rawCandidate in players) {
+            val resolvedTeam = resolveKnownTeam(rawCandidate.currentTeamName, rawCandidate.currentTeamId)
+            val candidate = if (resolvedTeam != null) {
+                rawCandidate.copy(
+                    id = stableId("player", "${rawCandidate.fullName}|${resolvedTeam.name}"),
+                    currentTeamId = resolvedTeam.id,
+                    currentTeamName = resolvedTeam.name,
+                    divisionId = if (ChlhlSiteConfig.isGenericDivisionName(rawCandidate.divisionName) &&
+                        !ChlhlSiteConfig.isGenericDivisionName(resolvedTeam.divisionName)
+                    ) resolvedTeam.divisionId else rawCandidate.divisionId,
+                    divisionName = if (ChlhlSiteConfig.isGenericDivisionName(rawCandidate.divisionName) &&
+                        !ChlhlSiteConfig.isGenericDivisionName(resolvedTeam.divisionName)
+                    ) resolvedTeam.divisionName else rawCandidate.divisionName
+                )
+            } else {
+                rawCandidate
+            }
+
+            val candUrl = normSourceUrl(candidate.sourceUrl)
+            val candSig = nameTokenSignature(candidate.fullName)
+            val candUnknownTeam = isUnknownTeam(candidate.currentTeamName, candidate.currentTeamId)
+            val nameTeamKey = "$candSig|${candidate.currentTeamId}"
+
+            var matchedIdx: Int? = indexById[candidate.id]
+            if (matchedIdx == null && candUrl.isNotBlank()) {
+                matchedIdx = indexBySourceUrl[candUrl]
+            }
+            if (matchedIdx == null && candSig.isNotBlank()) {
+                matchedIdx = indexByNameAndTeam[nameTeamKey]
+            }
+            if (matchedIdx == null && candSig.isNotBlank()) {
+                val sameNameIndices = indicesByNameSig[candSig].orEmpty()
+                matchedIdx = if (candUnknownTeam) {
+                    // Если у новой записи нет команды (например, общая статистика) — склеиваем с известным игроком команды,
+                    // если он один с таким именем, либо у него тоже нет команды.
+                    sameNameIndices.singleOrNull { !isUnknownTeam(merged[it].currentTeamName, merged[it].currentTeamId) }
+                        ?: sameNameIndices.firstOrNull { isUnknownTeam(merged[it].currentTeamName, merged[it].currentTeamId) }
+                } else {
+                    // Если у новой записи есть команда — забираем статистику из записи без команды с тем же ФИО
+                    sameNameIndices.firstOrNull { isUnknownTeam(merged[it].currentTeamName, merged[it].currentTeamId) }
+                }
+            }
+
+            if (matchedIdx == null) {
+                val newIdx = merged.size
+                merged.add(candidate)
+                indexById[candidate.id] = newIdx
+                if (candUrl.isNotBlank()) indexBySourceUrl[candUrl] = newIdx
+                if (candSig.isNotBlank()) {
+                    indexByNameAndTeam[nameTeamKey] = newIdx
+                    indicesByNameSig.getOrPut(candSig) { mutableListOf() }.add(newIdx)
+                }
+            } else {
+                val updated = combinePlayerRecords(merged[matchedIdx], candidate)
+                merged[matchedIdx] = updated
+                indexById[updated.id] = matchedIdx
+                indexById[candidate.id] = matchedIdx
+                val updUrl = normSourceUrl(updated.sourceUrl)
+                if (updUrl.isNotBlank()) indexBySourceUrl[updUrl] = matchedIdx
+                if (candSig.isNotBlank()) {
+                    indexByNameAndTeam["$candSig|${updated.currentTeamId}"] = matchedIdx
+                }
+            }
+        }
+
+        return merged
     }
 
     fun buildTeamsFromStandingsAndMatches(
@@ -1689,8 +2462,32 @@ class ChlhlHtmlParser {
         return cleanHost == cleanBase || cleanHost.endsWith(".$cleanBase")
     }
 
+    fun normalizeLookupKey(raw: String): String {
+        return raw
+            .replace('\u00A0', ' ')
+            .lowercase(Locale.ROOT)
+            .replace('ё', 'е')
+            .replace('«', ' ')
+            .replace('»', ' ')
+            .replace('"', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
     fun stableId(prefix: String, raw: String): String {
-        val normalized = raw.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
+        val normalized = when (prefix) {
+            "team" -> normalizeLookupKey(raw)
+            "player" -> raw
+                .replace('\u00A0', ' ')
+                .lowercase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replace('«', ' ')
+                .replace('»', ' ')
+                .replace('"', ' ')
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            else -> raw.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
+        }
         return "${prefix}_${normalized.hashCode().toUInt().toString(16)}"
     }
 }

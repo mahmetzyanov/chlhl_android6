@@ -15,6 +15,7 @@ import com.example.data.model.SyncState
 import com.example.data.model.Team
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserPreferences
+import com.example.data.remote.ChlhlHtmlParser
 import com.example.data.remote.ChlhlScraperService
 import com.example.data.remote.ChlhlSiteConfig
 import com.example.notification.UpcomingMatchFilter
@@ -188,6 +189,31 @@ class LeagueRepository(
             },
             onFailure = { error ->
                 val prefs = preferencesRepository.currentPreferences()
+                Result.failure(IllegalStateException(formatUserError(error, prefs.siteBaseUrl), error))
+            }
+        )
+    }
+
+    suspend fun refreshTeamDetail(team: Team): Result<Unit> {
+        val prefs = preferencesRepository.currentPreferences()
+        return scraperService.fetchTeamDetail(team, prefs.siteBaseUrl).fold(
+            onSuccess = { (updatedTeam, rosterPlayers) ->
+                dao.upsertTeam(updatedTeam.toEntity())
+                if (rosterPlayers.isNotEmpty()) {
+                    val parser = ChlhlHtmlParser()
+                    val existingPlayers = dao.getAllPlayersOnce().map { it.toDomain() }
+                    val knownTeams = (dao.getAllTeamsOnce().map { it.toDomain() } + updatedTeam)
+                        .distinctBy { it.id }
+                    val mergedPlayers = parser.mergePlayers(existingPlayers + rosterPlayers, knownTeams)
+                    if (mergedPlayers.isNotEmpty()) {
+                        dao.replacePlayers(mergedPlayers.map { it.toEntity() })
+                    } else {
+                        dao.upsertPlayers(rosterPlayers.map { it.toEntity() })
+                    }
+                }
+                Result.success(Unit)
+            },
+            onFailure = { error ->
                 Result.failure(IllegalStateException(formatUserError(error, prefs.siteBaseUrl), error))
             }
         )

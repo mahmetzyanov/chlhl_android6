@@ -58,8 +58,10 @@ object ChlhlSiteConfig {
     object Selectors {
         const val TOURNAMENT_ARCHIVE_LINK = "section.blk-tarchive a.blk-tarchive__link[href*=/tournament/]"
         const val TOURNAMENT_HEADER_TITLE = ".blk-tournamentheader__title"
+        const val TEAM_HEADER_TITLE = ".blk-teamheader__title, .team-header__title, .team-header h1, .blk-head__title"
         const val JOINSPORT_CALENDAR_UNIT = "section.blk-tcalendar .blk-tcalendar__unit"
-        const val JOINSPORT_STATS_ROW = ".custom-table-stats .custom-table__line"
+        const val JOINSPORT_STATS_TABLE = ".custom-table-stats, .custom-table, .custom-table--stats"
+        const val JOINSPORT_STATS_ROW = ".custom-table-stats .custom-table__line, .custom-table .custom-table__line"
         const val JOINSPORT_STATS_CARD = ".players-cards__item"
 
         const val MATCH_CARD = ".match-card, .game-card, .match-item, .schedule-item, article.match, tr.match-row"
@@ -77,9 +79,9 @@ object ChlhlSiteConfig {
         const val PROTOCOL_EVENT = ".protocol-event, .match-event, .goal-row, .penalty-row, table.protocol tbody tr"
 
         const val STANDINGS_TABLE = "table.table--table, table.standings, table.tournament-table, table.league-table, table"
-        const val TEAM_CARD = ".team-card, .club-card, .team-item, .blk-tteams__item"
-        const val PLAYER_CARD = ".player-card, .roster-player, .player-row"
-        const val PLAYER_PROFILE_ROOT = ".player-profile, .player-dossier, main, body"
+        const val TEAM_CARD = ".team-card, .club-card, .team-item, .blk-tteams__item, .blk-tteams__unit, .teams-list__item"
+        const val PLAYER_CARD = ".player-card, .roster-player, .player-row, .blk-tplayers__item, .blk-players__item, .team-players__item, .squad__item, .roster__item"
+        const val PLAYER_PROFILE_ROOT = ".player-profile, .player-dossier, .blk-player, main, body"
         const val PLAYER_CAREER_TABLE = "table.career, table.career-history, .career table"
         const val PLAYER_ACHIEVEMENT_ITEM = ".achievement, .award-item, .achievements li, .awards li"
         const val PLAYER_GAME_LOG_ROW = "table.game-log tbody tr, .recent-games tbody tr"

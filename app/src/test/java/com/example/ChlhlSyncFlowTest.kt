@@ -52,6 +52,8 @@ class ChlhlSyncFlowTest {
         override suspend fun getFavoriteTeamIdsOnce(): List<String> = favorites.value.map { it.teamId }
         override suspend fun getAllDivisionsOnce(): List<DivisionEntity> = divisions.value
         override suspend fun getAllMatchesOnce(): List<MatchEntity> = matches.value
+        override suspend fun getAllTeamsOnce(): List<TeamEntity> = teams.value
+        override suspend fun getAllPlayersOnce(): List<PlayerEntity> = players.value
         override suspend fun getTeamById(teamId: String): TeamEntity? = teams.value.firstOrNull { it.id == teamId }
         override suspend fun getStandingByTeamId(teamId: String): StandingEntity? = standings.value.firstOrNull { it.teamId == teamId }
 
@@ -60,11 +62,19 @@ class ChlhlSyncFlowTest {
         override suspend fun insertStandings(standings: List<StandingEntity>) { this.standings.value = standings }
         override suspend fun insertMatches(matches: List<MatchEntity>) { this.matches.value = matches }
         override suspend fun insertPlayers(players: List<PlayerEntity>) { this.players.value = players }
+        override suspend fun upsertTeam(team: TeamEntity) {
+            teams.value = teams.value.filterNot { it.id == team.id } + team
+        }
         override suspend fun upsertMatch(match: MatchEntity) {
             matches.value = matches.value.filterNot { it.id == match.id } + match
         }
         override suspend fun upsertPlayer(player: PlayerEntity) {
             players.value = players.value.filterNot { it.id == player.id } + player
+        }
+        override suspend fun upsertPlayers(players: List<PlayerEntity>) {
+            val map = this.players.value.associateBy { it.id }.toMutableMap()
+            players.forEach { map[it.id] = it }
+            this.players.value = map.values.toList()
         }
         override suspend fun insertFavoriteTeam(favorite: FavoriteTeamEntity) {
             favorites.value = favorites.value.filterNot { it.teamId == favorite.teamId } + favorite
@@ -81,7 +91,8 @@ class ChlhlSyncFlowTest {
     }
 
     private class FakeScraperService(
-        private val dataset: LeagueDataset
+        private val dataset: LeagueDataset,
+        private val teamDetails: Map<String, Pair<Team, List<Player>>> = emptyMap()
     ) : ChlhlScraperService {
         override suspend fun fetchFullSnapshot(baseUrl: String): Result<LeagueDataset> = Result.success(dataset)
         override suspend fun fetchMatches(baseUrl: String): Result<List<HockeyMatch>> = Result.success(dataset.matches)
@@ -90,6 +101,8 @@ class ChlhlSyncFlowTest {
         override suspend fun fetchPlayers(baseUrl: String): Result<List<Player>> = Result.success(dataset.players)
         override suspend fun fetchMatchDetail(match: HockeyMatch): Result<HockeyMatch> = Result.success(match)
         override suspend fun fetchPlayerDetail(player: Player): Result<Player> = Result.success(player)
+        override suspend fun fetchTeamDetail(team: Team, baseUrl: String): Result<Pair<Team, List<Player>>> =
+            Result.success(teamDetails[team.id] ?: (team to dataset.players.filter { it.currentTeamId == team.id }))
     }
 
     @Test
@@ -341,5 +354,86 @@ class ChlhlSyncFlowTest {
         assertEquals(listOf("В"), state.recentFormForTeam("t_1"))
         assertEquals(listOf("П"), state.recentFormForTeam("t_2"))
         assertEquals(listOf("m_fin"), state.headToHeadMatches("t_1", "t_2").map { it.id })
+    }
+
+    @Test
+    fun teamDetailRefresh_persistsRosterAndMergesStatsFromStatsPage() = runTest {
+        val parser = com.example.data.remote.ChlhlHtmlParser()
+        val teamId = parser.stableId("team", "Металлург")
+        val unknownTeamId = parser.stableId("team", "unknown")
+        val initialStatsPlayer = Player(
+            id = parser.stableId("player", "Волков Дмитрий|unknown"),
+            fullName = "Волков Дмитрий",
+            currentTeamId = unknownTeamId,
+            currentTeamName = "Команда не указана",
+            divisionId = "d_1",
+            divisionName = "Прогресс-А",
+            gamesPlayed = 11,
+            goals = 9,
+            assists = 7,
+            points = 16,
+            penaltyMinutes = 6,
+            sourceUrl = "https://www.chlhl.ru/player/77"
+        )
+        val rosterPlayer = Player(
+            id = parser.stableId("player", "Дмитрий Волков|Металлург"),
+            fullName = "Дмитрий Волков",
+            jerseyNumber = 77,
+            position = PlayerPosition.FORWARD,
+            currentTeamId = teamId,
+            currentTeamName = "Металлург",
+            divisionId = "d_1",
+            divisionName = "Прогресс-А",
+            gamesPlayed = 0,
+            goals = 0,
+            assists = 0,
+            points = 0,
+            sourceUrl = "https://www.chlhl.ru/player/77"
+        )
+        val team = Team(
+            id = teamId,
+            name = "Металлург",
+            divisionId = "d_1",
+            divisionName = "Прогресс-А"
+        )
+        val updatedTeam = team.copy(sourceUrl = "https://www.chlhl.ru/team/10")
+
+        val dao = FakeChlhlDao()
+        dao.insertTeams(listOf(team.toEntity()))
+        dao.insertPlayers(listOf(initialStatsPlayer.toEntity()))
+
+        val scraper = FakeScraperService(
+            dataset = LeagueDataset(divisions = listOf(Division("d_1", "Прогресс-А"))),
+            teamDetails = mapOf(teamId to (updatedTeam to listOf(rosterPlayer)))
+        )
+
+        val (fetchedTeam, fetchedRoster) = scraper.fetchTeamDetail(team).getOrThrow()
+        dao.upsertTeam(fetchedTeam.toEntity())
+        val existingPlayers = dao.getAllPlayersOnce().map { it.toDomain() }
+        val knownTeams = dao.getAllTeamsOnce().map { it.toDomain() }
+        val merged = parser.mergePlayers(existingPlayers + fetchedRoster, knownTeams)
+        dao.replacePlayers(merged.map { it.toEntity() })
+
+        val savedTeam = dao.getTeamById(teamId)?.toDomain()
+        assertEquals("https://www.chlhl.ru/team/10", savedTeam?.sourceUrl)
+
+        val savedPlayers = dao.getAllPlayersOnce().map { it.toDomain() }
+        assertEquals(1, savedPlayers.size)
+        val player = savedPlayers.first()
+        assertEquals(teamId, player.currentTeamId)
+        assertEquals("Металлург", player.currentTeamName)
+        assertEquals(77, player.jerseyNumber)
+        assertEquals(11, player.gamesPlayed)
+        assertEquals(9, player.goals)
+        assertEquals(7, player.assists)
+        assertEquals(16, player.points)
+        assertEquals(6, player.penaltyMinutes)
+
+        val uiState = com.example.ui.viewmodel.MainUiState(
+            divisions = listOf(Division("d_1", "Прогресс-А")),
+            teams = listOf(savedTeam!!),
+            players = savedPlayers
+        )
+        assertEquals(1, uiState.allTeamOverviews.first().rosterCount)
     }
 }

@@ -527,7 +527,12 @@ private fun ChlhlAppShell(
                             val overview = uiState.allTeamOverviews.firstOrNull { it.team.id == route.teamId }
                             val team = overview?.team ?: uiState.teams.firstOrNull { it.id == route.teamId }
                             val standing = overview?.standing ?: uiState.standingForTeam(route.teamId)
-                            val roster = uiState.players.filter { it.currentTeamId == route.teamId }
+                            val normalizedTeamName = team?.name?.let(::normalizeTeamLookup)
+                            val roster = uiState.players.filter { player ->
+                                player.currentTeamId == route.teamId ||
+                                    (!normalizedTeamName.isNullOrBlank() &&
+                                        normalizeTeamLookup(player.currentTeamName) == normalizedTeamName)
+                            }
                             val teamMatches = uiState.matches.filter {
                                 it.homeTeamId == route.teamId || it.awayTeamId == route.teamId
                             }
@@ -537,8 +542,9 @@ private fun ChlhlAppShell(
                                 roster = roster,
                                 matches = teamMatches,
                                 isFavorite = route.teamId in uiState.favoriteTeamIds,
-                                isRefreshing = uiState.isRefreshing,
-                                onRefresh = viewModel::refreshNow,
+                                isRefreshing = uiState.isRefreshing || uiState.isDetailRefreshing,
+                                onRefresh = { team?.let(viewModel::refreshTeamDetail) ?: viewModel.refreshNow() },
+                                onRefreshDetail = viewModel::refreshTeamDetail,
                                 onBackClick = { navController.popBackStack() },
                                 onToggleFavorite = { viewModel.toggleFavoriteTeam(route.teamId) },
                                 onPlayerClick = { playerId ->
@@ -634,3 +640,13 @@ private fun ChlhlAppShell(
         }
     }
 }
+
+private fun normalizeTeamLookup(raw: String): String = raw
+    .replace('\u00A0', ' ')
+    .lowercase()
+    .replace('ё', 'е')
+    .replace('«', ' ')
+    .replace('»', ' ')
+    .replace('"', ' ')
+    .replace(Regex("""\s+"""), " ")
+    .trim()

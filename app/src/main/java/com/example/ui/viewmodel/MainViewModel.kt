@@ -359,6 +359,10 @@ data class MainUiState(
             }
 
             val rosterCountByTeam = players.groupingBy { it.currentTeamId }.eachCount()
+            val rosterCountByNormName = players
+                .filter { it.currentTeamName.isNotBlank() && it.currentTeamName != "Команда не указана" }
+                .groupingBy { normalizeTeamQuery(it.currentTeamName) }
+                .eachCount()
             val favIds = favoriteTeamIds
 
             return teamMap.values.map { rawTeam ->
@@ -397,7 +401,9 @@ data class MainUiState(
                     ),
                     standing = standing,
                     isFavorite = rawTeam.id in favIds,
-                    rosterCount = rosterCountByTeam[rawTeam.id] ?: 0,
+                    rosterCount = rosterCountByTeam[rawTeam.id]
+                        ?: rosterCountByNormName[normalizeTeamQuery(rawTeam.name)]
+                        ?: 0,
                     upcomingMatch = upcoming,
                     lastFinishedMatch = finishedDesc.firstOrNull(),
                     recentForm = computedForm
@@ -580,6 +586,22 @@ class MainViewModel(
                     onSuccess = { _refreshEvents.tryEmit("Профиль игрока обновлён") },
                     onFailure = { err ->
                         _refreshEvents.tryEmit(err.message ?: "Не удалось обновить профиль игрока")
+                    }
+                )
+            } finally {
+                detailRefreshing.value = false
+            }
+        }
+    }
+
+    fun refreshTeamDetail(team: Team) {
+        viewModelScope.launch {
+            detailRefreshing.value = true
+            try {
+                repository.refreshTeamDetail(team).fold(
+                    onSuccess = { _refreshEvents.tryEmit("Состав и статистика команды обновлены") },
+                    onFailure = { err ->
+                        _refreshEvents.tryEmit(err.message ?: "Не удалось обновить состав команды")
                     }
                 )
             } finally {
