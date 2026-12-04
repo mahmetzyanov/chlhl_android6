@@ -30,7 +30,15 @@ data class DivisionLink(
     val name: String
 )
 
+data class TournamentSubLinks(
+    val tablesUrl: String? = null,
+    val calendarUrl: String? = null,
+    val statsUrl: String? = null,
+    val teamsUrl: String? = null
+)
+
 data class DiscoveredLinks(
+    val tournamentsUrls: List<String> = emptyList(),
     val calendarUrls: List<String> = emptyList(),
     val standingsUrls: List<String> = emptyList(),
     val teamsUrls: List<String> = emptyList(),
@@ -53,6 +61,7 @@ class ChlhlHtmlParser {
 
     fun discoverNavigationLinks(html: String, baseUrl: String): DiscoveredLinks {
         val doc = Jsoup.parse(html, baseUrl)
+        val tournaments = linkedSetOf<String>()
         val calendar = linkedSetOf<String>()
         val standings = linkedSetOf<String>()
         val teams = linkedSetOf<String>()
@@ -74,6 +83,10 @@ class ChlhlHtmlParser {
                 return@forEach
             }
             val combined = "${anchor.text()} $href".lowercase(Locale.ROOT)
+            if (ChlhlSiteConfig.TOURNAMENTS_LINK_KEYWORDS.any { combined.contains(it) }) {
+                tournaments.add(href)
+                standings.add(href)
+            }
             if (ChlhlSiteConfig.CALENDAR_LINK_KEYWORDS.any { combined.contains(it) }) {
                 calendar.add(href)
             }
@@ -91,11 +104,12 @@ class ChlhlHtmlParser {
         divisionLinks.forEach { standings.add(it.url) }
 
         return DiscoveredLinks(
+            tournamentsUrls = tournaments.take(12),
             calendarUrls = calendar.take(12),
-            standingsUrls = standings.take(20),
+            standingsUrls = standings.take(30),
             teamsUrls = teams.take(12),
             playersUrls = players.take(12),
-            divisionLinks = divisionLinks.take(24)
+            divisionLinks = divisionLinks.take(40)
         )
     }
 
@@ -112,21 +126,56 @@ class ChlhlHtmlParser {
             "правила", "календарь", "расписание", "игроки", "команды", "таблица",
             "турнирная таблица", "турнирные таблицы", "статистика", "бомбардиры",
             "снайперы", "ассистенты", "штрафники", "вратари", "арены", "катки", "архив",
-            "все дивизионы", "все", "показать все"
+            "все дивизионы", "все турниры", "все", "показать все", "подробнее"
         )
 
-        fun addCandidate(rawUrl: String, rawLabel: String, requireCanonical: Boolean = false) {
-            val resolved = resolveUrl(baseUrl, rawUrl) ?: return
-            if (!isSameHostOrUnchecked(resolved, baseHost)) return
-            val labelText = rawLabel.replace(Regex("""\s+"""), " ").trim()
-            if (labelText.length !in 2..50) return
-            val lowerLabel = labelText.lowercase(Locale.ROOT)
-            if (lowerLabel in nonDivisionNavTexts) return
+        fun addCandidate(
+            rawUrl: String,
+            rawLabel: String,
+            requireCanonical: Boolean = false,
+            maxLength: Int = 60
+        ): DivisionLink? {
+            val resolved = resolveUrl(baseUrl, rawUrl) ?: return null
+            if (!isSameHostOrUnchecked(resolved, baseHost)) return null
+            val cleanedLabel = rawLabel.replace(Regex("""\s+"""), " ").trim()
+            if (cleanedLabel.length !in 2..maxLength) return null
+            val normalizedName = ChlhlSiteConfig.normalizeDivisionName(cleanedLabel)
+            val lowerLabel = normalizedName.lowercase(Locale.ROOT)
+            if (lowerLabel in nonDivisionNavTexts || ChlhlSiteConfig.isGenericDivisionName(normalizedName)) return null
 
-            val canonical = ChlhlSiteConfig.matchCanonicalDivisionName(labelText)
+            val canonical = ChlhlSiteConfig.matchCanonicalDivisionName(normalizedName)
                 ?: ChlhlSiteConfig.matchCanonicalDivisionName(resolved)
-            val resolvedName = canonical ?: if (!requireCanonical) labelText else return
-            byUrl.putIfAbsent(resolved, DivisionLink(url = resolved, name = resolvedName))
+            val resolvedName = canonical ?: if (!requireCanonical) normalizedName else return null
+            val link = DivisionLink(url = resolved, name = resolvedName)
+            byUrl.putIfAbsent(resolved, link)
+            return link
+        }
+
+        // 0. JoinSport: карточки дивизионов/турниров в section.blk-tarchive
+        val activeArchiveLinks = doc.select("section.blk-tarchive .tab-pane.active a.blk-tarchive__link[href*=/tournament/]")
+        val archiveAnchors = if (activeArchiveLinks.isNotEmpty()) {
+            activeArchiveLinks
+        } else {
+            doc.select(ChlhlSiteConfig.Selectors.TOURNAMENT_ARCHIVE_LINK)
+        }
+        val seenArchiveNames = mutableSetOf<String>()
+        archiveAnchors.forEach { anchor ->
+            val rawHref = anchor.attr("href").trim()
+            val absHref = anchor.absUrl("href").trim().ifBlank { rawHref }
+            val titleEl = anchor.selectFirst(
+                ".blk-tarchive__title, .blk-tarchive__name, .blk-tarchive__header, .blk-tarchive__caption, h2, h3, h4, .title, strong"
+            )
+            val rawLabel = (titleEl?.text() ?: anchor.ownText().ifBlank { anchor.text() })
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            val normalized = ChlhlSiteConfig.normalizeDivisionName(rawLabel)
+            val key = normalized.lowercase(Locale.ROOT)
+            if (key.isNotBlank() && key !in seenArchiveNames && !ChlhlSiteConfig.isGenericDivisionName(normalized)) {
+                val added = addCandidate(absHref, rawLabel, requireCanonical = false, maxLength = 120)
+                if (added != null) {
+                    seenArchiveNames.add(added.name.lowercase(Locale.ROOT))
+                }
+            }
         }
 
         // 1. Обычные ссылки <a href="..."> (меню, выпадающие списки, переключатели дивизионов)
@@ -140,7 +189,10 @@ class ChlhlHtmlParser {
                 return@forEach
             }
             val absHref = anchor.absUrl("href").trim().ifBlank { rawHref }
-            val text = anchor.text().trim()
+            val childTitle = anchor.selectFirst("h2, h3, h4, .title, strong, span")?.text()?.trim().orEmpty()
+            val text = anchor.text().trim().let { full ->
+                if (full.length <= 50 || childTitle.isBlank()) full else childTitle
+            }
             val canonical = ChlhlSiteConfig.matchCanonicalDivisionName(text)
             if (canonical != null) {
                 addCandidate(absHref, canonical, requireCanonical = false)
@@ -149,12 +201,13 @@ class ChlhlHtmlParser {
                 val looksLikeDivisionUrl = lowerHref.contains("division") ||
                     lowerHref.contains("div=") ||
                     lowerHref.contains("div_id=") ||
+                    lowerHref.contains("/tournament/") ||
                     lowerHref.contains("tournament") ||
                     lowerHref.contains("turnir") ||
                     lowerHref.contains("group=") ||
                     lowerHref.contains("league=")
-                if (looksLikeDivisionUrl && text.length in 2..40) {
-                    addCandidate(absHref, text, requireCanonical = false)
+                if (looksLikeDivisionUrl && text.length in 2..60 && !lowerHref.contains("/tournaments")) {
+                    addCandidate(absHref, text, requireCanonical = false, maxLength = 60)
                 }
             }
         }
@@ -221,6 +274,17 @@ class ChlhlHtmlParser {
     fun discoverTeamPageUrls(html: String, baseUrl: String): List<Pair<String, String>> {
         val doc = Jsoup.parse(html, baseUrl)
         val links = linkedMapOf<String, String>()
+        doc.select(ChlhlSiteConfig.Selectors.TEAM_CARD).forEach { card ->
+            val anchor = if (card.tagName() == "a") card else card.selectFirst("a[href]") ?: return@forEach
+            val href = anchor.absUrl("href").trim()
+            val name = card.selectFirst(".blk-tteams__name, .blk-tteams__title, .team-name, .title, h3, h4, span")
+                ?.text()?.trim()
+                ?.ifBlank { anchor.text().trim() }
+                ?: anchor.text().trim()
+            if (href.isNotBlank() && name.length >= 2) {
+                links.putIfAbsent(href, name)
+            }
+        }
         doc.select("a[href]").forEach { anchor ->
             val href = anchor.absUrl("href").trim()
             val name = anchor.text().trim()
@@ -229,16 +293,152 @@ class ChlhlHtmlParser {
                 links.putIfAbsent(href, name)
             }
         }
-        return links.entries.map { it.key to it.value }.take(16)
+        return links.entries.map { it.key to it.value }.take(32)
+    }
+
+    fun parseTeamsFromCards(
+        html: String,
+        baseUrl: String,
+        defaultDivisionName: String = "ЧЛХЛ"
+    ): List<Team> {
+        val doc = Jsoup.parse(html, baseUrl)
+        val headerTitle = resolveTournamentTitle(doc)
+        val resolvedDiv = when {
+            !ChlhlSiteConfig.isGenericDivisionName(defaultDivisionName) -> ChlhlSiteConfig.normalizeDivisionName(defaultDivisionName)
+            headerTitle != null -> headerTitle
+            else -> "ЧЛХЛ"
+        }
+        val divisionId = stableId("div", resolvedDiv)
+        val teams = linkedMapOf<String, Team>()
+
+        doc.select(ChlhlSiteConfig.Selectors.TEAM_CARD).forEach { card ->
+            val anchor = if (card.tagName() == "a") card else card.selectFirst("a[href]")
+            val name = card.selectFirst(".blk-tteams__name, .blk-tteams__title, .team-name, .title, h3, h4, span")
+                ?.text()?.trim()
+                ?.ifBlank { anchor?.text()?.trim().orEmpty() }
+                ?: anchor?.text()?.trim()
+                ?: card.text().trim()
+            if (name.length < 2) return@forEach
+
+            val logoUrl = card.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+            val sourceUrl = anchor?.absUrl("href")?.trim().orEmpty()
+            val cardDivisionRaw = card.selectFirst(ChlhlSiteConfig.Selectors.MATCH_DIVISION)?.text()?.trim().orEmpty()
+            val divName = if (cardDivisionRaw.isNotBlank() && !ChlhlSiteConfig.isGenericDivisionName(cardDivisionRaw)) {
+                ChlhlSiteConfig.normalizeDivisionName(cardDivisionRaw)
+            } else {
+                resolvedDiv
+            }
+            val divId = if (divName == resolvedDiv) divisionId else stableId("div", divName)
+            val id = stableId("team", name)
+            teams.putIfAbsent(
+                id,
+                Team(
+                    id = id,
+                    name = name,
+                    logoUrl = logoUrl,
+                    divisionId = divId,
+                    divisionName = divName,
+                    sourceUrl = sourceUrl
+                )
+            )
+        }
+        return teams.values.toList()
+    }
+
+    fun resolveTournamentTitle(html: String): String? {
+        val doc = Jsoup.parse(html)
+        return resolveTournamentTitle(doc)
+    }
+
+    private fun resolveTournamentTitle(doc: Document): String? {
+        val raw = doc.selectFirst(ChlhlSiteConfig.Selectors.TOURNAMENT_HEADER_TITLE)
+            ?.text()
+            ?.trim()
+            ?.ifBlank { null }
+            ?: return null
+        val normalized = ChlhlSiteConfig.normalizeDivisionName(raw)
+        return normalized.takeUnless { ChlhlSiteConfig.isGenericDivisionName(it) }
+    }
+
+    fun discoverTournamentSubLinks(html: String, tournamentUrl: String): TournamentSubLinks {
+        val doc = Jsoup.parse(html, tournamentUrl)
+        val baseHost = tournamentUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+        val basePath = tournamentUrl.toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
+
+        var tablesUrl: String? = null
+        var calendarUrl: String? = null
+        var statsUrl: String? = null
+        var teamsUrl: String? = null
+
+        doc.select("a[href]").forEach { anchor ->
+            val absHref = anchor.absUrl("href").trim()
+            if (absHref.isBlank() || !isSameHostOrUnchecked(absHref, baseHost)) return@forEach
+            val parsed = absHref.toHttpUrlOrNull() ?: return@forEach
+            val path = parsed.encodedPath.trimEnd('/').lowercase(Locale.ROOT)
+            if (basePath.isNotBlank() && !path.startsWith(basePath.lowercase(Locale.ROOT))) return@forEach
+            if (path == basePath.lowercase(Locale.ROOT)) return@forEach
+
+            val textLower = anchor.text().trim().lowercase(Locale.ROOT)
+            when {
+                tablesUrl == null && (path.contains("table") || path.contains("standing") || textLower.contains("таблиц")) ->
+                    tablesUrl = absHref
+                calendarUrl == null && (path.contains("calendar") || path.contains("schedule") || path.contains("match") || textLower.contains("календар") || textLower.contains("матч")) ->
+                    calendarUrl = absHref
+                statsUrl == null && (path.contains("stat") || path.contains("player") || path.contains("leader") || textLower.contains("статист") || textLower.contains("игрок")) ->
+                    statsUrl = absHref
+                teamsUrl == null && (path.contains("team") || path.contains("club") || textLower.contains("команд")) ->
+                    teamsUrl = absHref
+            }
+        }
+
+        return TournamentSubLinks(
+            tablesUrl = tablesUrl,
+            calendarUrl = calendarUrl,
+            statsUrl = statsUrl,
+            teamsUrl = teamsUrl
+        )
     }
 
     fun parseMatches(html: String, baseUrl: String, defaultDivision: String = "ЧЛХЛ"): List<HockeyMatch> {
         val doc = Jsoup.parse(html, baseUrl)
+        val headerTitle = resolveTournamentTitle(doc)
+        val effectiveDefaultDivision = when {
+            !ChlhlSiteConfig.isGenericDivisionName(defaultDivision) -> ChlhlSiteConfig.normalizeDivisionName(defaultDivision)
+            headerTitle != null -> headerTitle
+            else -> defaultDivision
+        }
         val parsed = mutableListOf<HockeyMatch>()
 
         val cards = doc.select(ChlhlSiteConfig.Selectors.MATCH_CARD)
         for (card in cards) {
-            parseMatchElement(card, defaultDivision)?.let { parsed.add(it) }
+            parseMatchElement(card, effectiveDefaultDivision)?.let { parsed.add(it) }
+        }
+
+        // JoinSport: section.blk-tcalendar .blk-tcalendar__unit
+        val calendarSections = doc.select("section.blk-tcalendar")
+        if (calendarSections.isNotEmpty()) {
+            calendarSections.forEach { section ->
+                var currentDateHeader = section.selectFirst(".blk-tcalendar__date, .blk-tcalendar__day, .blk-tcalendar__header")
+                    ?.text()?.trim().orEmpty()
+                section.select(".blk-tcalendar__unit, .blk-tcalendar__date, .blk-tcalendar__day, .blk-tcalendar__header, .blk-tcalendar__group-title")
+                    .forEach { node ->
+                        if (node.hasClass("blk-tcalendar__unit")) {
+                            val unitDateFallback = currentDateHeader.ifBlank {
+                                findPrecedingCalendarDateText(node)
+                            }
+                            parseJoinSportCalendarUnit(node, unitDateFallback, effectiveDefaultDivision)?.let { parsed.add(it) }
+                        } else {
+                            val text = node.text().trim()
+                            if (text.isNotBlank() && (dateRegex.containsMatchIn(text) || russianMonthDateRegex.containsMatchIn(text))) {
+                                currentDateHeader = text
+                            }
+                        }
+                    }
+            }
+        } else {
+            doc.select(ChlhlSiteConfig.Selectors.JOINSPORT_CALENDAR_UNIT).forEach { unit ->
+                parseJoinSportCalendarUnit(unit, findPrecedingCalendarDateText(unit), effectiveDefaultDivision)?.let { parsed.add(it) }
+            }
         }
 
         if (parsed.isEmpty()) {
@@ -248,7 +448,7 @@ class ChlhlHtmlParser {
                 if (looksLikeSchedule) {
                     val rows = table.select("tbody tr").ifEmpty { table.select("tr").drop(1) }
                     rows.forEach { row ->
-                        parseMatchTableRow(row, headers, defaultDivision)?.let { parsed.add(it) }
+                        parseMatchTableRow(row, headers, effectiveDefaultDivision)?.let { parsed.add(it) }
                     }
                 }
             }
@@ -256,6 +456,126 @@ class ChlhlHtmlParser {
 
         return parsed.distinctBy { it.id }
     }
+
+    private fun findPrecedingCalendarDateText(unit: Element): String {
+        var prev = unit.previousElementSibling()
+        var steps = 0
+        while (prev != null && steps < 4) {
+            val txt = prev.text().trim()
+            if (txt.isNotBlank() && (dateRegex.containsMatchIn(txt) || russianMonthDateRegex.containsMatchIn(txt))) {
+                return txt
+            }
+            prev = prev.previousElementSibling()
+            steps++
+        }
+        return unit.parent()?.selectFirst(".blk-tcalendar__date, .blk-tcalendar__day, .date, h3, h4")?.text()?.trim().orEmpty()
+    }
+
+    private fun parseJoinSportCalendarUnit(
+        unit: Element,
+        fallbackDateText: String,
+        defaultDivision: String
+    ): HockeyMatch? {
+        val explicitHomeEl = unit.selectFirst(ChlhlSiteConfig.Selectors.MATCH_HOME_TEAM)
+        val explicitAwayEl = unit.selectFirst(ChlhlSiteConfig.Selectors.MATCH_AWAY_TEAM)
+
+        val (homeEl, awayEl, homeName, awayName) = if (explicitHomeEl != null && explicitAwayEl != null) {
+            listOf(explicitHomeEl, explicitAwayEl).let { (h, a) ->
+                QuadTeamMatch(h, a, h.text().trim(), a.text().trim())
+            }
+        } else {
+            val teamEls = unit.select(".blk-tcalendar__team, .blk-tcalendar__team-name, .team-name")
+                .ifEmpty { unit.select("a[href*='/team/'], a[href*='/club/']") }
+                .ifEmpty { unit.select(".team") }
+                .filter { it.text().trim().isNotBlank() }
+                .distinctBy { it.text().trim().lowercase(Locale.ROOT) }
+            if (teamEls.size < 2) return null
+            val h = teamEls[0]
+            val a = teamEls[1]
+            QuadTeamMatch(h, a, h.text().trim(), a.text().trim())
+        }
+        if (homeName.isBlank() || awayName.isBlank()) return null
+
+        val rawDivision = unit.selectFirst(ChlhlSiteConfig.Selectors.MATCH_DIVISION)?.text()?.trim()?.ifBlank { null }
+            ?: unit.selectFirst(".blk-tcalendar__tournament, .blk-tcalendar__division, .tournament-name")?.text()?.trim()?.ifBlank { null }
+            ?: defaultDivision
+        val divisionName = ChlhlSiteConfig.normalizeDivisionName(rawDivision)
+
+        val unitDateText = unit.selectFirst(".blk-tcalendar__date, ${ChlhlSiteConfig.Selectors.MATCH_DATE}")?.text()?.trim().orEmpty()
+        val unitTimeText = unit.selectFirst(".blk-tcalendar__time, ${ChlhlSiteConfig.Selectors.MATCH_TIME}")?.text()?.trim().orEmpty()
+        val combinedDateTime = "$unitDateText $fallbackDateText $unitTimeText ${unit.text()}"
+        val (epochMillis, dateLabel, timeLabel) = extractDateTime(combinedDateTime)
+
+        val arenaName = unit.selectFirst(".blk-tcalendar__stadium, .blk-tcalendar__arena, .blk-tcalendar__place, .stadium, ${ChlhlSiteConfig.Selectors.MATCH_ARENA}")
+            ?.text()?.trim()?.ifBlank { "Арена уточняется" } ?: "Арена уточняется"
+        val arenaAddress = unit.selectFirst(ChlhlSiteConfig.Selectors.MATCH_ADDRESS)?.text()?.trim().orEmpty()
+
+        val scoreEl = unit.selectFirst(".blk-tcalendar__score, .blk-tcalendar__result, ${ChlhlSiteConfig.Selectors.MATCH_SCORE}")
+        val (homeScore, awayScore) = extractJoinSportScore(scoreEl)
+
+        val statusRaw = unit.selectFirst(".blk-tcalendar__status, ${ChlhlSiteConfig.Selectors.MATCH_STATUS}")?.text()?.trim().orEmpty()
+        val status = resolveMatchStatus(statusRaw, homeScore, awayScore, epochMillis)
+
+        val imgs = unit.select("img")
+        val homeLogo = homeEl.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+            ?: imgs.getOrNull(0)?.absUrl("src")?.ifBlank { null }
+        val awayLogo = awayEl.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+            ?: imgs.getOrNull(1)?.absUrl("src")?.ifBlank { null }
+
+        val sourceUrl = unit.selectFirst("a[href*='/match/'], a[href*='/game/'], a.blk-tcalendar__link[href]")?.absUrl("href")
+            ?.ifBlank { null }
+            ?: (if (unit.tagName() == "a") unit.absUrl("href") else unit.selectFirst("a[href]")?.absUrl("href"))
+            ?: ""
+
+        val explicitId = unit.attr("data-match-id").ifBlank {
+            stableId("match", "$divisionName|$dateLabel|$timeLabel|$homeName|$awayName")
+        }
+
+        return HockeyMatch(
+            id = explicitId,
+            divisionId = stableId("div", divisionName),
+            divisionName = divisionName,
+            homeTeamId = stableId("team", homeName),
+            homeTeamName = homeName,
+            homeTeamLogoUrl = homeLogo,
+            awayTeamId = stableId("team", awayName),
+            awayTeamName = awayName,
+            awayTeamLogoUrl = awayLogo,
+            startEpochMillis = epochMillis,
+            dateLabel = dateLabel,
+            timeLabel = timeLabel,
+            arenaName = arenaName,
+            arenaAddress = arenaAddress,
+            status = status,
+            homeScore = homeScore,
+            awayScore = awayScore,
+            periodScores = parsePeriodScores(unit),
+            events = parseProtocolEvents(unit),
+            sourceUrl = sourceUrl
+        )
+    }
+
+    private fun extractJoinSportScore(scoreEl: Element?): Pair<Int?, Int?> {
+        if (scoreEl == null) return null to null
+        val text = scoreEl.text().trim()
+        val directMatch = scoreRegex.find(text)
+        if (directMatch != null) {
+            return directMatch.groupValues[1].toIntOrNull() to directMatch.groupValues[2].toIntOrNull()
+        }
+        val childNumbers = scoreEl.select("span, div, b, strong")
+            .mapNotNull { it.ownText().trim().toIntOrNull() }
+        if (childNumbers.size >= 2) {
+            return childNumbers[0] to childNumbers[1]
+        }
+        return null to null
+    }
+
+    private data class QuadTeamMatch(
+        val homeEl: Element,
+        val awayEl: Element,
+        val homeName: String,
+        val awayName: String
+    )
 
     private fun parseMatchElement(element: Element, defaultDivision: String): HockeyMatch? {
         val homeEl = element.selectFirst(ChlhlSiteConfig.Selectors.MATCH_HOME_TEAM)
@@ -622,8 +942,15 @@ class ChlhlHtmlParser {
 
     fun parsePlayersList(html: String, baseUrl: String, defaultTeamName: String = "", defaultDivisionName: String = "ЧЛХЛ"): List<Player> {
         val doc = Jsoup.parse(html, baseUrl)
+        val headerTitle = resolveTournamentTitle(doc)
+        val effectiveDivision = when {
+            !ChlhlSiteConfig.isGenericDivisionName(defaultDivisionName) -> ChlhlSiteConfig.normalizeDivisionName(defaultDivisionName)
+            headerTitle != null -> headerTitle
+            else -> defaultDivisionName
+        }
         val players = mutableListOf<Player>()
 
+        // 1. Стандартные HTML-таблицы статистики игроков
         doc.select("table").forEach { table ->
             val headers = table.select("thead th, tr:first-child th").map { it.text().trim().lowercase(Locale.ROOT) }
             val nameIdx = headers.indexOfFirst { it.contains("игрок") || it.contains("фио") || it.contains("хоккеист") }
@@ -669,8 +996,8 @@ class ChlhlHtmlParser {
                         weightKg = cells.getOrNull(weightIdx)?.text()?.let { extractNumber(it) },
                         currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
                         currentTeamName = teamName.ifBlank { "Команда не указана" },
-                        divisionId = stableId("div", defaultDivisionName),
-                        divisionName = defaultDivisionName,
+                        divisionId = stableId("div", effectiveDivision),
+                        divisionName = effectiveDivision,
                         gamesPlayed = cells.getOrNull(gamesIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
                         goals = goals,
                         assists = assists,
@@ -683,7 +1010,135 @@ class ChlhlHtmlParser {
             }
         }
 
+        // 2. JoinSport: div-таблица статистики .custom-table-stats .custom-table__line
+        doc.select(".custom-table-stats").forEach { table ->
+            val allLines = table.select(".custom-table__line")
+            if (allLines.isEmpty()) return@forEach
+
+            val headerLine = table.selectFirst(".custom-table__head .custom-table__line, .custom-table__line--head")
+                ?: allLines.firstOrNull { line ->
+                    val lineText = line.text().lowercase(Locale.ROOT)
+                    lineText.contains("игрок") || lineText.contains("фио") || lineText.contains("хоккеист")
+                }
+
+            val headers = headerLine?.let { extractLineCellTexts(it) }?.map { it.lowercase(Locale.ROOT) }.orEmpty()
+            val nameIdx = headers.indexOfFirst { it.contains("игрок") || it.contains("фио") || it.contains("хоккеист") }
+            val numIdx = headers.indexOfFirst { it == "№" || it == "#" || it.contains("номер") }
+            val teamIdx = headers.indexOfFirst { it.contains("команд") || it.contains("клуб") }
+            val posIdx = headers.indexOfFirst { it.contains("амплуа") || it.contains("поз") }
+            val gamesIdx = headers.indexOfFirst { it == "и" || it.contains("игр") || it.contains("матч") }
+            val goalsIdx = headers.indexOfFirst { it == "г" || it.contains("гол") }
+            val assistsIdx = headers.indexOfFirst { it == "п" || it.contains("перед") || it.contains("пас") }
+            val pointsIdx = headers.indexOfFirst { it == "о" || it.contains("очк") }
+            val pimIdx = headers.indexOfFirst { it.contains("штр") || it.contains("штраф") }
+
+            allLines.forEach { line ->
+                if (line == headerLine || line.hasClass("custom-table__line--head")) return@forEach
+                val cellEls = extractLineCellElements(line)
+                val playerAnchor = line.selectFirst("a[href*='/player/'], .custom-table__player a, .player-name a")
+                val fullName = when {
+                    nameIdx in cellEls.indices -> cellEls[nameIdx].selectFirst("a[href*='/player/']")?.text()?.trim()
+                        ?: cellEls[nameIdx].text().trim()
+                    playerAnchor != null -> playerAnchor.text().trim()
+                    else -> ""
+                }
+                if (fullName.isBlank()) return@forEach
+
+                val teamAnchor = line.selectFirst("a[href*='/team/'], a[href*='/club/'], .team-name")
+                val teamName = (if (teamIdx in cellEls.indices) cellEls[teamIdx].text().trim() else teamAnchor?.text()?.trim().orEmpty())
+                    .ifBlank { defaultTeamName }
+                val goals = cellEls.getOrNull(goalsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
+                val assists = cellEls.getOrNull(assistsIdx)?.text()?.trim()?.toIntOrNull() ?: 0
+                val points = cellEls.getOrNull(pointsIdx)?.text()?.trim()?.toIntOrNull() ?: (goals + assists)
+                val sourceUrl = playerAnchor?.absUrl("href").orEmpty()
+                val photoUrl = line.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+
+                players.add(
+                    Player(
+                        id = stableId("player", "$fullName|$teamName"),
+                        fullName = fullName,
+                        photoUrl = photoUrl,
+                        jerseyNumber = cellEls.getOrNull(numIdx)?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() },
+                        position = parsePosition(cellEls.getOrNull(posIdx)?.text()),
+                        currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
+                        currentTeamName = teamName.ifBlank { "Команда не указана" },
+                        divisionId = stableId("div", effectiveDivision),
+                        divisionName = effectiveDivision,
+                        gamesPlayed = cellEls.getOrNull(gamesIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
+                        goals = goals,
+                        assists = assists,
+                        points = points,
+                        penaltyMinutes = cellEls.getOrNull(pimIdx)?.text()?.trim()?.toIntOrNull() ?: 0,
+                        sourceUrl = sourceUrl
+                    )
+                )
+            }
+        }
+
+        // 3. JoinSport: карточки игроков .players-cards__item
+        doc.select(ChlhlSiteConfig.Selectors.JOINSPORT_STATS_CARD).forEach { card ->
+            val nameEl = card.selectFirst(".players-cards__name, .player-name, a[href*='/player/'], h3, h4, .name, .title")
+            val fullName = nameEl?.text()?.trim().orEmpty()
+            if (fullName.isBlank()) return@forEach
+
+            val teamName = card.selectFirst(".players-cards__team, .team-name, a[href*='/team/'], a[href*='/club/']")
+                ?.text()?.trim()?.ifBlank { defaultTeamName } ?: defaultTeamName
+            val jersey = card.selectFirst(".players-cards__num, .players-cards__number, .jersey-number, .number")
+                ?.text()?.let { jerseyRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+            val position = parsePosition(card.selectFirst(".players-cards__amp, .players-cards__pos, .position, .amp")?.text())
+            val photoUrl = card.selectFirst("img")?.absUrl("src")?.ifBlank { null }
+            val sourceUrl = card.selectFirst("a[href*='/player/'], a[href]")?.absUrl("href").orEmpty()
+
+            val statMap = mutableMapOf<String, Int>()
+            card.select(".players-cards__stat, .stat-item, li").forEach { statEl ->
+                val text = statEl.text().trim()
+                val label = statEl.selectFirst(".label, span:first-child")?.text()?.trim()?.lowercase(Locale.ROOT)
+                    ?: text.lowercase(Locale.ROOT)
+                val value = extractNumber(text) ?: return@forEach
+                when {
+                    label.contains("игр") || label.startsWith("и ") || label == "и" -> statMap["g_played"] = value
+                    label.contains("гол") || label.startsWith("г ") || label == "г" -> statMap["goals"] = value
+                    label.contains("перед") || label.contains("пас") || label.startsWith("п ") || label == "п" -> statMap["assists"] = value
+                    label.contains("очк") || label.startsWith("о ") || label == "о" -> statMap["points"] = value
+                    label.contains("штр") -> statMap["pim"] = value
+                }
+            }
+            val goals = statMap["goals"] ?: 0
+            val assists = statMap["assists"] ?: 0
+            val points = statMap["points"] ?: (goals + assists)
+
+            players.add(
+                Player(
+                    id = stableId("player", "$fullName|$teamName"),
+                    fullName = fullName,
+                    photoUrl = photoUrl,
+                    jerseyNumber = jersey,
+                    position = position,
+                    currentTeamId = stableId("team", teamName.ifBlank { "unknown" }),
+                    currentTeamName = teamName.ifBlank { "Команда не указана" },
+                    divisionId = stableId("div", effectiveDivision),
+                    divisionName = effectiveDivision,
+                    gamesPlayed = statMap["g_played"] ?: 0,
+                    goals = goals,
+                    assists = assists,
+                    points = points,
+                    penaltyMinutes = statMap["pim"] ?: 0,
+                    sourceUrl = sourceUrl
+                )
+            )
+        }
+
         return players.distinctBy { it.id }
+    }
+
+    private fun extractLineCellElements(line: Element): List<Element> {
+        val explicitCells = line.select("> .custom-table__cell, > .custom-table__col")
+        if (explicitCells.isNotEmpty()) return explicitCells
+        return line.children().toList()
+    }
+
+    private fun extractLineCellTexts(line: Element): List<String> {
+        return extractLineCellElements(line).map { it.text().trim() }
     }
 
     fun parsePlayerProfile(html: String, baseUrl: String, existing: Player? = null): Player? {
@@ -1108,7 +1563,7 @@ class ChlhlHtmlParser {
             return ChlhlSiteConfig.normalizeDivisionName(nearestHeading)
         }
 
-        // 7. Активный пункт меню / selected <option> / <h1> / <title> / URL-слаг / первая вкладка
+        // 7. Заголовок турнира JoinSport (.blk-tournamentheader__title), активный пункт меню / <h1> / <title> / URL
         val pageHint = findPageActiveDivisionHint(doc, baseUrl)
             ?: orderedTabLabels.firstOrNull().takeIf { totalStandingsTables == 1 }
         if (!pageHint.isNullOrBlank()) {
@@ -1147,6 +1602,8 @@ class ChlhlHtmlParser {
     }
 
     private fun findPageActiveDivisionHint(doc: Document, baseUrl: String): String? {
+        resolveTournamentTitle(doc)?.let { return it }
+
         val activeCandidates = doc.select(
             "option[selected], [aria-selected='true'], a.active, li.active > a, .nav-link.active, .tab.active, .tabs .active, .current"
         )

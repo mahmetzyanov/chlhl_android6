@@ -381,4 +381,151 @@ class ChlhlHtmlParserTest {
         assertEquals(1, cleanedRows.size)
         assertEquals("Дебютант", cleanedRows.first().divisionName)
     }
+
+    @Test
+    fun discoverNavigationLinks_andDivisionLinks_parseJoinSportTournamentArchive() {
+        val homeHtml = """
+            <html><body>
+              <nav>
+                <a href="/tournaments">Все дивизионы</a>
+                <a href="/participants/teams">Команды</a>
+                <a href="/participants/players">Игроки</a>
+              </nav>
+            </body></html>
+        """.trimIndent()
+        val navLinks = parser.discoverNavigationLinks(homeHtml, baseUrl)
+        assertTrue(navLinks.tournamentsUrls.contains("https://www.chlhl.ru/tournaments"))
+        assertTrue(navLinks.standingsUrls.contains("https://www.chlhl.ru/tournaments"))
+
+        val tournamentsHtml = """
+            <html><body>
+              <section class="blk-tarchive">
+                <a class="blk-tarchive__link" href="/tournament/108">
+                  <div class="blk-tarchive__title">Ветеран</div>
+                  <div class="blk-tarchive__meta">Сезон 2025/2026 · 8 команд</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/107">
+                  <div class="blk-tarchive__title">Разрядник &amp; Мастер</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/106">
+                  <div class="blk-tarchive__title">Любитель-А</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/105">
+                  <div class="blk-tarchive__title">Любитель-Б</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/104">
+                  <div class="blk-tarchive__title">Прогресс</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/103">
+                  <div class="blk-tarchive__title">Прогресс-А</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/102">
+                  <div class="blk-tarchive__title">Прогресс-Б</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/101">
+                  <div class="blk-tarchive__title">Дебютант</div>
+                </a>
+                <a class="blk-tarchive__link" href="/tournament/109">
+                  <div class="blk-tarchive__title">Кубок Надежды</div>
+                </a>
+              </section>
+            </body></html>
+        """.trimIndent()
+
+        val links = parser.discoverDivisionLinks(tournamentsHtml, "$baseUrl/tournaments")
+        assertEquals(
+            listOf(
+                "Дебютант",
+                "Прогресс-Б",
+                "Прогресс-А",
+                "Прогресс",
+                "Любитель-Б",
+                "Любитель-А",
+                "Разрядник & Мастер",
+                "Ветеран",
+                "Кубок Надежды"
+            ),
+            links.map { it.name }
+        )
+        assertEquals("https://www.chlhl.ru/tournament/101", links.first().url)
+    }
+
+    @Test
+    fun parseStandings_andMatches_andPlayers_handleJoinSportTournamentPageMarkup() {
+        val tournamentHtml = """
+            <html><body>
+              <div class="blk-tournamentheader">
+                <h1 class="blk-tournamentheader__title">Открытый чемпионат ЧЛХЛ. Прогресс-Б</h1>
+              </div>
+              <table class="table table--table">
+                <thead>
+                  <tr><th>М</th><th>Команда</th><th>И</th><th>В</th><th>ВО</th><th>П</th><th>ПО</th><th>Ш</th><th>О</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>1</td><td>Стальные Крылья</td><td>10</td><td>8</td><td>1</td><td>1</td><td>0</td><td>44 - 19</td><td>18</td></tr>
+                </tbody>
+              </table>
+              <section class="blk-tcalendar">
+                <div class="blk-tcalendar__date">22.12.2026</div>
+                <div class="blk-tcalendar__unit" data-match-id="js_m1">
+                  <span class="blk-tcalendar__time">20:00</span>
+                  <span class="blk-tcalendar__stadium">ЛА «Трактор»</span>
+                  <a class="blk-tcalendar__team" href="/team/1">Стальные Крылья</a>
+                  <span class="blk-tcalendar__score">5 : 3</span>
+                  <a class="blk-tcalendar__team" href="/team/2">Метеор ЧЛ</a>
+                </div>
+              </section>
+              <div class="blk-tteams">
+                <a class="blk-tteams__item" href="/team/1"><span class="blk-tteams__name">Стальные Крылья</span></a>
+              </div>
+              <div class="custom-table-stats">
+                <div class="custom-table__line custom-table__line--head">
+                  <div class="custom-table__cell">Игрок</div>
+                  <div class="custom-table__cell">Команда</div>
+                  <div class="custom-table__cell">И</div>
+                  <div class="custom-table__cell">Г</div>
+                  <div class="custom-table__cell">П</div>
+                  <div class="custom-table__cell">О</div>
+                </div>
+                <div class="custom-table__line">
+                  <div class="custom-table__cell"><a href="/player/77">Иван Петров</a></div>
+                  <div class="custom-table__cell"><a href="/team/1">Стальные Крылья</a></div>
+                  <div class="custom-table__cell">10</div>
+                  <div class="custom-table__cell">9</div>
+                  <div class="custom-table__cell">7</div>
+                  <div class="custom-table__cell">16</div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val (divs, standings) = parser.parseStandings(tournamentHtml, "$baseUrl/tournament/102")
+        assertEquals(listOf("Прогресс-Б"), divs.map { it.name })
+        assertEquals(1, standings.size)
+        assertEquals("Прогресс-Б", standings[0].divisionName)
+        assertEquals(44, standings[0].goalsFor)
+        assertEquals(19, standings[0].goalsAgainst)
+
+        val matches = parser.parseMatches(tournamentHtml, "$baseUrl/tournament/102")
+        assertEquals(1, matches.size)
+        assertEquals("Прогресс-Б", matches[0].divisionName)
+        assertEquals("22.12.2026", matches[0].dateLabel)
+        assertEquals("20:00", matches[0].timeLabel)
+        assertEquals("ЛА «Трактор»", matches[0].arenaName)
+        assertEquals(5, matches[0].homeScore)
+        assertEquals(3, matches[0].awayScore)
+        assertEquals(MatchStatus.FINISHED, matches[0].status)
+
+        val teams = parser.parseTeamsFromCards(tournamentHtml, "$baseUrl/tournament/102")
+        assertEquals(1, teams.size)
+        assertEquals("Стальные Крылья", teams[0].name)
+        assertEquals("Прогресс-Б", teams[0].divisionName)
+
+        val players = parser.parsePlayersList(tournamentHtml, "$baseUrl/tournament/102")
+        assertEquals(1, players.size)
+        assertEquals("Иван Петров", players[0].fullName)
+        assertEquals("Прогресс-Б", players[0].divisionName)
+        assertEquals(16, players[0].points)
+    }
 }
+

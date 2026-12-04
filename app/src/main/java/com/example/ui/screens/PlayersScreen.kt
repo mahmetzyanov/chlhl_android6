@@ -60,6 +60,7 @@ import com.example.ui.viewmodel.MainUiState
 fun PlayersScreen(
     state: MainUiState,
     onSearchChange: (String) -> Unit,
+    onSelectDivision: (String?) -> Unit,
     onSelectPosition: (PlayerPosition?) -> Unit,
     onSelectTeam: (String?) -> Unit,
     onToggleFavoritePlayer: (String) -> Unit,
@@ -122,8 +123,39 @@ fun PlayersScreen(
                 )
             }
 
+            if (state.divisions.isNotEmpty()) {
+                item(key = "division_filters") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "players_div_all") {
+                            FilterChip(
+                                selected = state.filters.selectedPlayerDivisionId == null,
+                                onClick = { onSelectDivision(null) },
+                                label = { Text("Все дивизионы") },
+                                modifier = Modifier.testTag("players_division_all")
+                            )
+                        }
+                        items(state.divisions, key = { "p_div_${it.id}" }) { division ->
+                            val selected = state.filters.selectedPlayerDivisionId == division.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectDivision(if (selected) null else division.id) },
+                                label = { Text(division.name) },
+                                modifier = Modifier.testTag("players_division_${division.id}")
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "position_filters") {
                 val positions = listOf(PlayerPosition.FORWARD, PlayerPosition.DEFENSEMAN, PlayerPosition.GOALIE)
+                val visibleTeams = state.teams.filter { team ->
+                    state.filters.selectedPlayerDivisionId == null ||
+                        team.divisionId == state.filters.selectedPlayerDivisionId
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -137,7 +169,7 @@ fun PlayersScreen(
                             modifier = Modifier.testTag("pos_filter_${position.name.lowercase()}")
                         )
                     }
-                    items(state.teams.take(12), key = { "team_${it.id}" }) { team ->
+                    items(visibleTeams.take(20), key = { "team_${it.id}" }) { team ->
                         val selected = state.filters.selectedPlayerTeamId == team.id
                         FilterChip(
                             selected = selected,
@@ -176,6 +208,7 @@ fun PlayersScreen(
                             isRefreshing = state.isRefreshing,
                             onRefreshClick = {
                                 onSearchChange("")
+                                onSelectDivision(null)
                                 onSelectPosition(null)
                                 onSelectTeam(null)
                             }
@@ -249,6 +282,9 @@ fun PlayerListCard(
                     Text(
                         text = buildString {
                             append(player.currentTeamName)
+                            if (player.divisionName.isNotBlank() && player.divisionName != "ЧЛХЛ") {
+                                append(" · ${player.divisionName}")
+                            }
                             if (player.jerseyNumber != null) append(" · #${player.jerseyNumber}")
                         },
                         style = MaterialTheme.typography.bodySmall,

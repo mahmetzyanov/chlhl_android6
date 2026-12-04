@@ -84,4 +84,159 @@ object ChlhlSiteConfig {
         const val PLAYER_ACHIEVEMENT_ITEM = ".achievement, .award-item, .achievements li, .awards li"
         const val PLAYER_GAME_LOG_ROW = "table.game-log tbody tr, .recent-games tbody tr"
     }
+
+    /**
+     * Официальная иерархия базовых дивизионов ЧЛХЛ (используется для распознавания и сортировки
+     * реальных дивизионов, загруженных с www.chlhl.ru).
+     */
+    val OFFICIAL_DIVISIONS = listOf(
+        "Дебютант",
+        "Прогресс-Б",
+        "Прогресс-А",
+        "Прогресс",
+        "Любитель-Б",
+        "Любитель-А",
+        "Разрядник & Мастер",
+        "Ветеран"
+    )
+
+    private val GENERIC_DIVISION_REGEX = Regex("""^(?:дивизион|лига|группа)\s*\d+$""")
+    private val SEASON_SUFFIX_REGEX = Regex(
+        """(?:\s*[·•|/,-]?\s*(?:сезон|season)?\s*20\d{2}\s*[/\-–]\s*20?\d{2}\b.*$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXTRA_TOURNAMENT_PREFIX_REGEX = Regex(
+        """^(?:открытый\s+чемпионат\s+члхл|чемпионат\s+члхл|регулярный\s+чемпионат\s+члхл)\s*[.:«"]?\s*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Сопоставляет произвольный текст (заголовок, пункт меню, URL-слаг, option) с каноническим
+     * названием дивизиона ЧЛХЛ, если он является одним из основных дивизионов чемпионата.
+     * Названия кубков и плей-офф сохраняются отдельно и не схлопываются с регулярным дивизионом.
+     */
+    fun matchCanonicalDivisionName(raw: String): String? {
+        val cleaned = normalizeLatinLookalikes(
+            raw.lowercase()
+                .replace('ё', 'е')
+                .replace("&amp;", "&")
+                .replace(Regex("""[«»"'()]+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        )
+        if (cleaned.isBlank()) return null
+
+        // Отдельные кубки и стадии плей-офф оставляем под их собственным названием
+        if (cleaned.contains("кубок") ||
+            cleaned.contains("суперкубок") ||
+            cleaned.contains("плей-офф") ||
+            cleaned.contains("playoff") ||
+            cleaned.contains("play-off")
+        ) {
+            return null
+        }
+
+        val compact = cleaned.replace("—", "-").replace("–", "-")
+
+        return when {
+            compact.contains("разрядник") ||
+                compact.contains("razryadnik") ||
+                (compact.contains("мастер") && (compact.contains("&") || compact.contains(" и ") || compact.contains("разряд"))) ->
+                "Разрядник & Мастер"
+
+            compact.contains("дебютант") || compact.contains("debutant") ->
+                "Дебютант"
+
+            Regex("""(?:прогресс|progress)[\s\-_]*б(?![а-яa-z0-9])""").containsMatchIn(compact) ->
+                "Прогресс-Б"
+
+            Regex("""(?:прогресс|progress)[\s\-_]*а(?![а-яa-z0-9])""").containsMatchIn(compact) ->
+                "Прогресс-А"
+
+            Regex("""(?<![а-яa-z0-9])(?:прогресс|progress)(?![а-яa-z0-9])""").containsMatchIn(compact) ->
+                "Прогресс"
+
+            Regex("""(?:любитель|lubitel|lyubitel)[\s\-_]*б(?![а-яa-z0-9])""").containsMatchIn(compact) ->
+                "Любитель-Б"
+
+            Regex("""(?:любитель|lubitel|lyubitel)[\s\-_]*а(?![а-яa-z0-9])""").containsMatchIn(compact) ->
+                "Любитель-А"
+
+            compact.contains("ветеран") || compact.contains("veteran") ->
+                "Ветеран"
+
+            else -> null
+        }
+    }
+
+    fun normalizeDivisionName(raw: String): String {
+        val trimmed = raw
+            .replace("&amp;", "&")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (trimmed.isBlank()) return "ЧЛХЛ"
+
+        val withoutSeason = trimmed
+            .replace(SEASON_SUFFIX_REGEX, "")
+            .trim()
+            .trimEnd('.', ',', '-', '·', '»', '"')
+            .trim()
+
+        val candidate = withoutSeason.ifBlank { trimmed }
+        matchCanonicalDivisionName(candidate)?.let { return it }
+
+        val strippedPrefix = candidate
+            .replace(EXTRA_TOURNAMENT_PREFIX_REGEX, "")
+            .trim()
+            .trim('«', '»', '"', '.', ' ')
+        if (strippedPrefix.isNotBlank()) {
+            matchCanonicalDivisionName(strippedPrefix)?.let { return it }
+            return strippedPrefix
+        }
+        return candidate
+    }
+
+    fun isGenericDivisionName(raw: String): Boolean {
+        val normalized = raw.trim().lowercase().replace('ё', 'е')
+        if (normalized.isBlank()) return true
+        return normalized == "члхл" ||
+            normalized == "все дивизионы" ||
+            normalized == "турнирная таблица" ||
+            normalized == "турнирные таблицы" ||
+            normalized == "общая таблица" ||
+            normalized == "таблица" ||
+            GENERIC_DIVISION_REGEX.matches(normalized)
+    }
+
+    fun divisionSortOrder(name: String): Int {
+        val canonical = matchCanonicalDivisionName(name)
+        val idx = canonical?.let { OFFICIAL_DIVISIONS.indexOf(it) } ?: -1
+        return if (idx >= 0) idx else OFFICIAL_DIVISIONS.size
+    }
+
+    fun sortDivisions(divisions: List<com.example.data.model.Division>): List<com.example.data.model.Division> {
+        return divisions
+            .distinctBy { it.id }
+            .sortedWith(
+                compareBy<com.example.data.model.Division> { divisionSortOrder(it.name) }
+                    .thenBy { it.name.lowercase() }
+            )
+    }
+
+    fun officialDivisionModels(idFactory: (String) -> String): List<com.example.data.model.Division> {
+        return OFFICIAL_DIVISIONS.map { name ->
+            com.example.data.model.Division(
+                id = idFactory(name),
+                name = name
+            )
+        }
+    }
+
+    private fun normalizeLatinLookalikes(text: String): String {
+        // Заменяем латинские A/B после дефиса или пробела в суффиксах дивизионов («Прогресс-A», «Любитель-B»)
+        return text
+            .replace(Regex("""([\s\-_])a(?![а-яa-z0-9])"""), "$1а")
+            .replace(Regex("""([\s\-_])b(?![а-яa-z0-9])"""), "$1б")
+    }
 }
+

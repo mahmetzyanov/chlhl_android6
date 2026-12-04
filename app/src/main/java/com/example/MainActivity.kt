@@ -455,6 +455,7 @@ private fun ChlhlAppShell(
                             PlayersScreen(
                                 state = uiState,
                                 onSearchChange = viewModel::updatePlayerSearch,
+                                onSelectDivision = viewModel::selectPlayerDivision,
                                 onSelectPosition = viewModel::selectPlayerPosition,
                                 onSelectTeam = viewModel::selectPlayerTeam,
                                 onToggleFavoritePlayer = viewModel::toggleFavoritePlayer,
