@@ -357,11 +357,41 @@ data class MainUiState(
                     )
                 }
             }
+            matches.forEach { m ->
+                if (m.homeTeamId.isNotBlank() && m.homeTeamId !in teamMap) {
+                    teamMap[m.homeTeamId] = Team(
+                        id = m.homeTeamId,
+                        name = m.homeTeamName,
+                        logoUrl = m.homeTeamLogoUrl,
+                        divisionId = m.divisionId,
+                        divisionName = m.divisionName
+                    )
+                }
+                if (m.awayTeamId.isNotBlank() && m.awayTeamId !in teamMap) {
+                    teamMap[m.awayTeamId] = Team(
+                        id = m.awayTeamId,
+                        name = m.awayTeamName,
+                        logoUrl = m.awayTeamLogoUrl,
+                        divisionId = m.divisionId,
+                        divisionName = m.divisionName
+                    )
+                }
+            }
+            players.forEach { p ->
+                if (p.currentTeamId.isNotBlank() && p.currentTeamId != "team_unknown" && p.currentTeamId !in teamMap) {
+                    teamMap[p.currentTeamId] = Team(
+                        id = p.currentTeamId,
+                        name = p.currentTeamName,
+                        divisionId = p.divisionId,
+                        divisionName = p.divisionName
+                    )
+                }
+            }
 
             val rosterCountByTeam = players.groupingBy { it.currentTeamId }.eachCount()
-            val rosterCountByNormName = players
+            val rosterCountByNormKey = players
                 .filter { it.currentTeamName.isNotBlank() && it.currentTeamName != "Команда не указана" }
-                .groupingBy { normalizeTeamQuery(it.currentTeamName) }
+                .groupingBy { ChlhlSiteConfig.normalizeTeamIdKey(it.currentTeamName) }
                 .eachCount()
             val favIds = favoriteTeamIds
 
@@ -402,7 +432,7 @@ data class MainUiState(
                     standing = standing,
                     isFavorite = rawTeam.id in favIds,
                     rosterCount = rosterCountByTeam[rawTeam.id]
-                        ?: rosterCountByNormName[normalizeTeamQuery(rawTeam.name)]
+                        ?: rosterCountByNormKey[ChlhlSiteConfig.normalizeTeamIdKey(rawTeam.name)]
                         ?: 0,
                     upcomingMatch = upcoming,
                     lastFinishedMatch = finishedDesc.firstOrNull(),
