@@ -26,6 +26,10 @@ interface ChlhlScraperService {
     suspend fun fetchPlayers(baseUrl: String = ChlhlSiteConfig.DEFAULT_BASE_URL): Result<List<Player>>
     suspend fun fetchMatchDetail(match: HockeyMatch): Result<HockeyMatch>
     suspend fun fetchPlayerDetail(player: Player): Result<Player>
+    suspend fun fetchTeamDetail(
+        team: Team,
+        baseUrl: String = ChlhlSiteConfig.DEFAULT_BASE_URL
+    ): Result<Pair<Team, List<Player>>>
 }
 
 private data class CrawledDivisionData(
@@ -72,13 +76,13 @@ class ChlhlJsoupService(
         playersList.addAll(parser.parsePlayersList(homeHtml, resolvedBase))
         extraTeamsList.addAll(parser.parseTeamsFromCards(homeHtml, resolvedBase))
 
-        // 2. Параллельная загрузка /tournaments, всех дивизионов, календаря, статистики и составов команд
+        // 2. Параллельная загрузка /tournaments, всех дивизионов, календаря, статистики и карточек команд
         coroutineScope {
             val matchesDeferred = async { fetchMatchesFromCandidates(resolvedBase, discovered.calendarUrls) }
             val divisionCrawlDeferred = async { crawlAllStandingsAndDivisionPages(resolvedBase, discovered) }
             val playersDeferred = async { fetchPlayersFromCandidates(resolvedBase, discovered.playersUrls) }
-            val teamRosterDeferred = async {
-                fetchTeamRosterPlayersAndCards(resolvedBase, homeHtml, discovered.teamsUrls)
+            val teamCardsDeferred = async {
+                collectTeamDirectory(resolvedBase, homeHtml, discovered.teamsUrls)
             }
 
             matchesList.addAll(matchesDeferred.await())
@@ -89,14 +93,31 @@ class ChlhlJsoupService(
             playersList.addAll(crawled.players)
             extraTeamsList.addAll(crawled.teams)
             playersList.addAll(playersDeferred.await())
-            val (rosterPlayers, cardTeams) = teamRosterDeferred.await()
-            playersList.addAll(rosterPlayers)
-            extraTeamsList.addAll(cardTeams)
+            val (dirTeamPages, dirCardTeams) = teamCardsDeferred.await()
+            extraTeamsList.addAll(dirCardTeams)
+
+            // 3. Обход страниц команд (из дивизионов, таблиц, календаря и /participants/teams) для загрузки составов
+            val knownTeamPages = linkedMapOf<String, Pair<String, String>>()
+            parser.discoverTeamPageUrls(homeHtml, resolvedBase).forEach { (url, name) ->
+                knownTeamPages.putIfAbsent(url, name to "ЧЛХЛ")
+            }
+            dirTeamPages.forEach { (url, name) ->
+                knownTeamPages.putIfAbsent(url, name to "ЧЛХЛ")
+            }
+            extraTeamsList.forEach { t ->
+                if (t.sourceUrl.isNotBlank()) {
+                    knownTeamPages.putIfAbsent(t.sourceUrl, t.name to t.divisionName)
+                }
+            }
+            if (knownTeamPages.isNotEmpty()) {
+                val (rosterPlayers, headerTeams) = fetchRostersFromTeamPages(knownTeamPages)
+                playersList.addAll(rosterPlayers)
+                extraTeamsList.addAll(headerTeams)
+            }
         }
 
         val uniqueMatches = matchesList.distinctBy { it.id }
         val uniqueStandings = standingsList.distinctBy { it.id }
-        val uniquePlayers = mergePlayersById(playersList)
 
         uniqueMatches.forEach { m ->
             if (!ChlhlSiteConfig.isGenericDivisionName(m.divisionName)) {
@@ -116,6 +137,9 @@ class ChlhlJsoupService(
             includeAllOfficialDivisions = false
         )
         val baseTeams = parser.buildTeamsFromStandingsAndMatches(cleanedStandings, uniqueMatches)
+        val mergedTeams = mergeTeams(baseTeams, extraTeamsList)
+        val uniquePlayers = parser.mergePlayers(playersList, mergedTeams)
+        // Команды, упомянутые только в составах игроков, тоже должны попасть в общий список
         val teamsFromPlayers = uniquePlayers.mapNotNull { p ->
             val cleanName = ChlhlSiteConfig.cleanTeamName(p.currentTeamName)
             if (cleanName.isBlank() || cleanName == "Команда не указана") null
@@ -128,7 +152,7 @@ class ChlhlJsoupService(
                 )
             }
         }
-        val teams = mergeTeams(baseTeams, extraTeamsList + teamsFromPlayers)
+        val teams = mergeTeams(mergedTeams, teamsFromPlayers)
 
         if (uniqueMatches.isEmpty() && cleanedStandings.isEmpty() && uniquePlayers.isEmpty() && finalDivisions.isEmpty()) {
             return@withContext Result.failure(
@@ -222,15 +246,32 @@ class ChlhlJsoupService(
         val allDivisionLinks = expandDivisionLinksFromTournaments(resolvedBase, discovered)
 
         val collected = mutableListOf<Player>()
+        val knownTeams = mutableListOf<Team>()
+        knownTeams.addAll(parser.parseTeamsFromCards(homeHtml, resolvedBase))
         collected.addAll(parser.parsePlayersList(homeHtml, resolvedBase))
         collected.addAll(fetchPlayersFromCandidates(resolvedBase, discovered.playersUrls))
-        val (rosterPlayers, _) = fetchTeamRosterPlayersAndCards(resolvedBase, homeHtml, discovered.teamsUrls)
-        collected.addAll(rosterPlayers)
+
         if (allDivisionLinks.isNotEmpty()) {
-            collected.addAll(crawlDivisionPagesOnly(allDivisionLinks).players)
+            val crawledDivs = crawlDivisionPagesOnly(allDivisionLinks)
+            collected.addAll(crawledDivs.players)
+            knownTeams.addAll(crawledDivs.teams)
         }
 
-        val unique = mergePlayersById(collected)
+        val (dirTeamPages, dirCardTeams) = collectTeamDirectory(resolvedBase, homeHtml, discovered.teamsUrls)
+        knownTeams.addAll(dirCardTeams)
+
+        val teamPagesToCrawl = linkedMapOf<String, Pair<String, String>>()
+        dirTeamPages.forEach { (url, name) -> teamPagesToCrawl.putIfAbsent(url, name to "ЧЛХЛ") }
+        knownTeams.forEach { t ->
+            if (t.sourceUrl.isNotBlank()) teamPagesToCrawl.putIfAbsent(t.sourceUrl, t.name to t.divisionName)
+        }
+        if (teamPagesToCrawl.isNotEmpty()) {
+            val (rosterPlayers, headerTeams) = fetchRostersFromTeamPages(teamPagesToCrawl)
+            collected.addAll(rosterPlayers)
+            knownTeams.addAll(headerTeams)
+        }
+
+        val unique = parser.mergePlayers(collected, knownTeams.distinctBy { it.id })
         if (unique.isEmpty()) {
             Result.failure(IOException("На сайте $resolvedBase не удалось найти статистику игроков"))
         } else {
@@ -251,6 +292,148 @@ class ChlhlJsoupService(
             parser.parsePlayerProfile(html, player.sourceUrl, player) ?: player
         }
     }
+
+    override suspend fun fetchTeamDetail(team: Team, baseUrl: String): Result<Pair<Team, List<Player>>> =
+        withContext(Dispatchers.IO) {
+            val normalizedTarget = parser.normalizeLookupKey(team.name)
+            var resolvedTeamUrl = team.sourceUrl.trim()
+            var updatedTeam = team
+            val playersCollected = mutableListOf<Player>()
+            var resolvedBase = baseUrl.trim().trimEnd('/').ifBlank { ChlhlSiteConfig.DEFAULT_BASE_URL }
+
+            // Если прямого URL команды ещё нет, ищем его в справочнике команд или в дивизионе
+            if (resolvedTeamUrl.isBlank()) {
+                val homeResult = fetchHomePage(resolvedBase)
+                if (homeResult.isSuccess) {
+                    val (liveBase, homeHtml) = homeResult.getOrThrow()
+                    resolvedBase = liveBase
+                    val discovered = parser.discoverNavigationLinks(homeHtml, resolvedBase)
+                    val (dirPages, dirTeams) = collectTeamDirectory(resolvedBase, homeHtml, discovered.teamsUrls)
+                    val matchedDir = dirTeams.firstOrNull { parser.normalizeLookupKey(it.name) == normalizedTarget }
+                    resolvedTeamUrl = matchedDir?.sourceUrl.orEmpty().ifBlank {
+                        dirPages.firstOrNull { parser.normalizeLookupKey(it.second) == normalizedTarget }?.first.orEmpty()
+                    }
+                    if (resolvedTeamUrl.isBlank()) {
+                        val divLinks = expandDivisionLinksFromTournaments(resolvedBase, discovered)
+                        val matchingDivs = divLinks.filter {
+                            ChlhlSiteConfig.isGenericDivisionName(team.divisionName) ||
+                                parser.normalizeLookupKey(it.name) == parser.normalizeLookupKey(team.divisionName)
+                        }.ifEmpty { divLinks.take(8) }
+                        for (divLink in matchingDivs) {
+                            val divHtml = fetchHtml(divLink.url).getOrNull() ?: continue
+                            val divTeams = parser.parseTeamsFromCards(divHtml, divLink.url, divLink.name)
+                            val found = divTeams.firstOrNull {
+                                parser.normalizeLookupKey(it.name) == normalizedTarget && it.sourceUrl.isNotBlank()
+                            }
+                            if (found != null) {
+                                resolvedTeamUrl = found.sourceUrl
+                                updatedTeam = updatedTeam.copy(
+                                    sourceUrl = found.sourceUrl,
+                                    logoUrl = updatedTeam.logoUrl ?: found.logoUrl
+                                )
+                                break
+                            }
+                            val subLinks = parser.discoverTournamentSubLinks(divHtml, divLink.url)
+                            for (teamsSubUrl in subLinks.teamsUrls) {
+                                val subHtml = fetchHtml(teamsSubUrl).getOrNull() ?: continue
+                                val subTeams = parser.parseTeamsFromCards(subHtml, teamsSubUrl, divLink.name)
+                                val subFound = subTeams.firstOrNull {
+                                    parser.normalizeLookupKey(it.name) == normalizedTarget && it.sourceUrl.isNotBlank()
+                                }
+                                if (subFound != null) {
+                                    resolvedTeamUrl = subFound.sourceUrl
+                                    updatedTeam = updatedTeam.copy(
+                                        sourceUrl = subFound.sourceUrl,
+                                        logoUrl = updatedTeam.logoUrl ?: subFound.logoUrl
+                                    )
+                                    break
+                                }
+                            }
+                            if (resolvedTeamUrl.isNotBlank()) break
+                        }
+                    }
+                }
+            }
+
+            if (resolvedTeamUrl.isNotBlank()) {
+                updatedTeam = updatedTeam.copy(sourceUrl = resolvedTeamUrl)
+                val teamHtml = fetchHtml(resolvedTeamUrl).getOrNull()
+                if (teamHtml != null) {
+                    val divName = team.divisionName.ifBlank { "ЧЛХЛ" }
+                    playersCollected.addAll(
+                        parser.parsePlayersList(
+                            html = teamHtml,
+                            baseUrl = resolvedTeamUrl,
+                            defaultTeamName = team.name,
+                            defaultDivisionName = divName
+                        )
+                    )
+                    val subLinks = parser.discoverTeamSubLinks(teamHtml, resolvedTeamUrl)
+                    val extraTeamPages = (subLinks.rosterUrls + subLinks.statsUrls).distinct()
+                    if (extraTeamPages.isNotEmpty()) {
+                        coroutineScope {
+                            val sem = Semaphore(permits = 4)
+                            extraTeamPages.map { subUrl ->
+                                async(Dispatchers.IO) {
+                                    sem.withPermit {
+                                        val subHtml = fetchHtml(subUrl).getOrNull() ?: return@withPermit emptyList()
+                                        parser.parsePlayersList(
+                                            html = subHtml,
+                                            baseUrl = subUrl,
+                                            defaultTeamName = team.name,
+                                            defaultDivisionName = divName
+                                        )
+                                    }
+                                }
+                            }.awaitAll().flatten().let { playersCollected.addAll(it) }
+                        }
+                    }
+                }
+            }
+
+            // Если статистика игроков команды всё ещё нулевая (на странице команды только ФИО без Г/П/О), подтягиваем статистику из дивизиона
+            val mergedSoFar = parser.mergePlayers(playersCollected, listOf(updatedTeam))
+            val needsDivisionStats = mergedSoFar.isEmpty() || mergedSoFar.all { it.gamesPlayed == 0 && it.points == 0 && it.penaltyMinutes == 0 }
+            if (needsDivisionStats) {
+                val homeResult = fetchHomePage(resolvedBase)
+                if (homeResult.isSuccess) {
+                    val (liveBase, homeHtml) = homeResult.getOrThrow()
+                    val discovered = parser.discoverNavigationLinks(homeHtml, liveBase)
+                    val divLinks = expandDivisionLinksFromTournaments(liveBase, discovered)
+                    val matchingDivs = divLinks.filter {
+                        ChlhlSiteConfig.isGenericDivisionName(team.divisionName) ||
+                            parser.normalizeLookupKey(it.name) == parser.normalizeLookupKey(team.divisionName)
+                    }.ifEmpty { emptyList() }
+                    matchingDivs.take(2).forEach { divLink ->
+                        val divHtml = fetchHtml(divLink.url).getOrNull() ?: return@forEach
+                        playersCollected.addAll(
+                            parser.parsePlayersList(divHtml, divLink.url, defaultDivisionName = divLink.name)
+                                .filter { parser.normalizeLookupKey(it.currentTeamName) == normalizedTarget }
+                        )
+                        val subLinks = parser.discoverTournamentSubLinks(divHtml, divLink.url)
+                        subLinks.statsUrls.take(3).forEach { statsUrl ->
+                            val statsHtml = fetchHtml(statsUrl).getOrNull() ?: return@forEach
+                            playersCollected.addAll(
+                                parser.parsePlayersList(statsHtml, statsUrl, defaultDivisionName = divLink.name)
+                                    .filter {
+                                        val pTeam = parser.normalizeLookupKey(it.currentTeamName)
+                                        pTeam == normalizedTarget || pTeam == "команда не указана"
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+
+            val finalPlayers = parser.mergePlayers(playersCollected, listOf(updatedTeam))
+                .filter { it.currentTeamId == updatedTeam.id || parser.normalizeLookupKey(it.currentTeamName) == normalizedTarget }
+
+            if (resolvedTeamUrl.isBlank() && finalPlayers.isEmpty()) {
+                Result.failure(IOException("На $resolvedBase не удалось найти страницу состава команды «${team.name}»"))
+            } else {
+                Result.success(updatedTeam to finalPlayers)
+            }
+        }
 
     private suspend fun expandDivisionLinksFromTournaments(
         resolvedBase: String,
@@ -404,8 +587,10 @@ class ChlhlJsoupService(
                     val subHtml = fetchHtml(subUrl).getOrNull()
                     if (subHtml != null) {
                         val (subDivs, subRows) = parser.parseStandings(subHtml, subUrl, defaultDivisionName = resolvedName)
+                        val subTeams = parser.parseTeamsFromCards(subHtml, subUrl, defaultDivisionName = resolvedName)
                         synchronized(divisions) { subDivs.forEach { divisions[it.id] = it } }
                         synchronized(standings) { standings.addAll(subRows) }
+                        synchronized(teams) { teams.addAll(subTeams) }
                     }
                 })
             }
@@ -419,8 +604,8 @@ class ChlhlJsoupService(
                     }
                 })
             }
-            if (pagePlayers.isEmpty() && subLinks.statsUrl != null) {
-                val subUrl = subLinks.statsUrl
+            // Всегда загружаем вкладки статистики/бомбардиров и команд, даже если на обзорной странице есть мини-виджет лидеров
+            subLinks.statsUrls.forEach { subUrl ->
                 subFetches.add(subUrl to {
                     val subHtml = fetchHtml(subUrl).getOrNull()
                     if (subHtml != null) {
@@ -429,20 +614,21 @@ class ChlhlJsoupService(
                     }
                 })
             }
-            if (pageTeams.isEmpty() && subLinks.teamsUrl != null) {
-                val subUrl = subLinks.teamsUrl
+            subLinks.teamsUrls.forEach { subUrl ->
                 subFetches.add(subUrl to {
                     val subHtml = fetchHtml(subUrl).getOrNull()
                     if (subHtml != null) {
                         val subTeams = parser.parseTeamsFromCards(subHtml, subUrl, defaultDivisionName = resolvedName)
+                        val subPlayers = parser.parsePlayersList(subHtml, subUrl, defaultDivisionName = resolvedName)
                         synchronized(teams) { teams.addAll(subTeams) }
+                        synchronized(players) { players.addAll(subPlayers) }
                     }
                 })
             }
         }
 
         if (subFetches.isNotEmpty()) {
-            subFetches.distinctBy { it.first }.take(32).map { (_, task) ->
+            subFetches.distinctBy { it.first }.take(48).map { (_, task) ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit { task() }
                 }
@@ -483,60 +669,144 @@ class ChlhlJsoupService(
     ): List<Player> = coroutineScope {
         val urls = (discoveredUrls + ChlhlSiteConfig.PLAYERS_PATH_CANDIDATES.map { "$resolvedBase$it" })
             .distinct()
-            .take(8)
-        val semaphore = Semaphore(permits = 4)
-        val results = urls.map { url ->
+            .take(10)
+        val semaphore = Semaphore(permits = 5)
+        val paginationUrls = linkedSetOf<String>()
+        val firstPass = urls.map { url ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
                     val html = fetchHtml(url).getOrNull() ?: return@withPermit emptyList()
                     val defaultDiv = ChlhlSiteConfig.matchCanonicalDivisionName(url) ?: "ЧЛХЛ"
+                    synchronized(paginationUrls) {
+                        paginationUrls.addAll(parser.discoverPaginationUrls(html, url, maxPages = 6))
+                    }
                     parser.parsePlayersList(html, url, defaultDivisionName = defaultDiv)
                 }
             }
-        }.awaitAll().flatten()
-        mergePlayersById(results)
+        }.awaitAll().flatten().toMutableList()
+
+        val remainingPages = paginationUrls.filterNot { it in urls }.take(10)
+        if (remainingPages.isNotEmpty()) {
+            remainingPages.map { url ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val html = fetchHtml(url).getOrNull() ?: return@withPermit emptyList()
+                        val defaultDiv = ChlhlSiteConfig.matchCanonicalDivisionName(url) ?: "ЧЛХЛ"
+                        parser.parsePlayersList(html, url, defaultDivisionName = defaultDiv)
+                    }
+                }
+            }.awaitAll().flatten().let { firstPass.addAll(it) }
+        }
+        parser.mergePlayers(firstPass)
     }
 
-    private suspend fun fetchTeamRosterPlayersAndCards(
+    private suspend fun collectTeamDirectory(
         resolvedBase: String,
         homeHtml: String,
         discoveredTeamsUrls: List<String>
-    ): Pair<List<Player>, List<Team>> = coroutineScope {
+    ): Pair<List<Pair<String, String>>, List<Team>> = coroutineScope {
         val teamPages = linkedMapOf<String, String>()
         val cardTeams = mutableListOf<Team>()
 
         parser.discoverTeamPageUrls(homeHtml, resolvedBase).forEach { (url, name) ->
             teamPages[url] = name
         }
-        val indexUrls = (discoveredTeamsUrls + ChlhlSiteConfig.TEAMS_PATH_CANDIDATES.map { "$resolvedBase$it" }).distinct()
-        for (indexUrl in indexUrls.take(3)) {
-            val html = fetchHtml(indexUrl).getOrNull() ?: continue
-            cardTeams.addAll(parser.parseTeamsFromCards(html, indexUrl))
-            parser.discoverTeamPageUrls(html, indexUrl).forEach { (url, name) ->
-                teamPages.putIfAbsent(url, name)
-            }
-            if (teamPages.size >= 48) break
-        }
+        val indexUrls = (discoveredTeamsUrls + ChlhlSiteConfig.TEAMS_PATH_CANDIDATES.map { "$resolvedBase$it" })
+            .distinct()
+            .take(6)
 
-        if (teamPages.isEmpty()) return@coroutineScope emptyList<Player>() to cardTeams.distinctBy { it.id }
-
+        val paginationCandidates = linkedSetOf<String>()
         val semaphore = Semaphore(permits = 4)
-        val pageResults = teamPages.entries.take(48).map { (teamUrl, teamName) ->
+        indexUrls.map { indexUrl ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
-                    val html = fetchHtml(teamUrl).getOrNull() ?: return@withPermit emptyList<Player>() to null
-                    val parsedTeam = parser.parseTeamHeader(html, teamUrl, defaultDivisionName = "ЧЛХЛ")
-                    val parsedPlayers = parser.parsePlayersList(html, teamUrl, defaultTeamName = teamName)
-                    parsedPlayers to parsedTeam
+                    val html = fetchHtml(indexUrl).getOrNull() ?: return@withPermit
+                    val parsedCards = parser.parseTeamsFromCards(html, indexUrl)
+                    val parsedLinks = parser.discoverTeamPageUrls(html, indexUrl)
+                    val pages = parser.discoverPaginationUrls(html, indexUrl, maxPages = 6)
+                    synchronized(cardTeams) { cardTeams.addAll(parsedCards) }
+                    synchronized(teamPages) {
+                        parsedLinks.forEach { (url, name) -> teamPages.putIfAbsent(url, name) }
+                    }
+                    synchronized(paginationCandidates) { paginationCandidates.addAll(pages) }
                 }
             }
         }.awaitAll()
 
-        val players = pageResults.flatMap { it.first }
-        val headerTeams = pageResults.mapNotNull { it.second }
-        val combinedTeams = (cardTeams + headerTeams).distinctBy { it.id }
+        val extraPages = paginationCandidates.filterNot { it in indexUrls }.take(8)
+        if (extraPages.isNotEmpty()) {
+            extraPages.map { pageUrl ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val html = fetchHtml(pageUrl).getOrNull() ?: return@withPermit
+                        val parsedCards = parser.parseTeamsFromCards(html, pageUrl)
+                        val parsedLinks = parser.discoverTeamPageUrls(html, pageUrl)
+                        synchronized(cardTeams) { cardTeams.addAll(parsedCards) }
+                        synchronized(teamPages) {
+                            parsedLinks.forEach { (url, name) -> teamPages.putIfAbsent(url, name) }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
 
-        players to combinedTeams
+        teamPages.entries.map { it.key to it.value } to cardTeams.distinctBy { it.id }
+    }
+
+    private suspend fun fetchRostersFromTeamPages(
+        teamPages: Map<String, Pair<String, String>>
+    ): Pair<List<Player>, List<Team>> = coroutineScope {
+        val semaphore = Semaphore(permits = 6)
+        val subTabUrls = linkedMapOf<String, Triple<String, String, String>>()
+
+        val firstPassResults = teamPages.entries.take(120).map { (teamUrl, meta) ->
+            val (teamName, divisionName) = meta
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val html = fetchHtml(teamUrl).getOrNull()
+                        ?: return@withPermit emptyList<Player>() to null
+                    val headerTeam = parser.parseTeamHeader(html, teamUrl, defaultDivisionName = divisionName)
+                    val parsed = parser.parsePlayersList(
+                        html = html,
+                        baseUrl = teamUrl,
+                        defaultTeamName = teamName,
+                        defaultDivisionName = divisionName
+                    )
+                    val subLinks = parser.discoverTeamSubLinks(html, teamUrl)
+                    val extraTabs = (subLinks.rosterUrls + subLinks.statsUrls).distinct()
+                    if (extraTabs.isNotEmpty()) {
+                        synchronized(subTabUrls) {
+                            extraTabs.forEach { subUrl ->
+                                subTabUrls.putIfAbsent(subUrl, Triple(teamName, divisionName, teamUrl))
+                            }
+                        }
+                    }
+                    parsed to headerTeam
+                }
+            }
+        }.awaitAll()
+
+        val firstPass = firstPassResults.flatMap { it.first }.toMutableList()
+        val headerTeams = firstPassResults.mapNotNull { it.second }
+
+        if (subTabUrls.isNotEmpty()) {
+            subTabUrls.entries.take(120).map { (subUrl, meta) ->
+                val (teamName, divisionName, _) = meta
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val html = fetchHtml(subUrl).getOrNull() ?: return@withPermit emptyList()
+                        parser.parsePlayersList(
+                            html = html,
+                            baseUrl = subUrl,
+                            defaultTeamName = teamName,
+                            defaultDivisionName = divisionName
+                        )
+                    }
+                }
+            }.awaitAll().flatten().let { firstPass.addAll(it) }
+        }
+
+        firstPass to headerTeams.distinctBy { it.id }
     }
 
     private fun mergeTeams(primary: List<Team>, extraCards: List<Team>): List<Team> {
@@ -565,32 +835,7 @@ class ChlhlJsoupService(
         return map.values.toList()
     }
 
-    private fun mergePlayersById(players: List<Player>): List<Player> {
-        val map = linkedMapOf<String, Player>()
-        for (candidate in players) {
-            val existing = map[candidate.id]
-            if (existing == null) {
-                map[candidate.id] = candidate
-            } else {
-                map[candidate.id] = existing.copy(
-                    photoUrl = existing.photoUrl ?: candidate.photoUrl,
-                    jerseyNumber = existing.jerseyNumber ?: candidate.jerseyNumber,
-                    heightCm = existing.heightCm ?: candidate.heightCm,
-                    weightKg = existing.weightKg ?: candidate.weightKg,
-                    birthDate = existing.birthDate ?: candidate.birthDate,
-                    gamesPlayed = maxOf(existing.gamesPlayed, candidate.gamesPlayed),
-                    goals = maxOf(existing.goals, candidate.goals),
-                    assists = maxOf(existing.assists, candidate.assists),
-                    points = maxOf(existing.points, candidate.points),
-                    penaltyMinutes = maxOf(existing.penaltyMinutes, candidate.penaltyMinutes),
-                    careerHistory = existing.careerHistory.ifEmpty { candidate.careerHistory },
-                    achievements = existing.achievements.ifEmpty { candidate.achievements },
-                    sourceUrl = existing.sourceUrl.ifBlank { candidate.sourceUrl }
-                )
-            }
-        }
-        return map.values.toList()
-    }
+    private fun mergePlayersById(players: List<Player>): List<Player> = parser.mergePlayers(players)
 
     private fun fetchHomePage(baseUrl: String): Result<Pair<String, String>> {
         val normalized = baseUrl.trim().trimEnd('/').ifBlank { ChlhlSiteConfig.DEFAULT_BASE_URL }

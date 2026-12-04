@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -32,14 +30,13 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +51,7 @@ import com.example.data.model.StandingRow
 import com.example.data.model.Team
 import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.DetailTopAppBar
+import com.example.ui.components.FormBadgeStrip
 import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.TeamLogoBadge
 import com.example.ui.theme.LocalChlhlColors
@@ -68,6 +66,7 @@ fun TeamDetailScreen(
     isFavorite: Boolean,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
+    onRefreshDetail: (Team) -> Unit = {},
     onBackClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onPlayerClick: (String) -> Unit,
@@ -77,6 +76,12 @@ fun TeamDetailScreen(
     val extended = LocalChlhlColors.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabTitles = listOf("Состав", "Календарь", "Результаты")
+
+    LaunchedEffect(team?.id) {
+        if (team != null && roster.isEmpty()) {
+            onRefreshDetail(team)
+        }
+    }
 
     val upcoming = matches.filter { it.status != MatchStatus.FINISHED }.sortedBy { it.startEpochMillis }
     val results = matches.filter { it.status == MatchStatus.FINISHED }.sortedByDescending { it.startEpochMillis }
@@ -181,27 +186,10 @@ fun TeamDetailScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    team.recentForm.forEach { result ->
-                                        val bg = when (result) {
-                                            "В" -> extended.playoffAccent
-                                            "П" -> extended.liveAccent
-                                            else -> MaterialTheme.colorScheme.outline
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .background(bg),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = result,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
+                                    FormBadgeStrip(
+                                        form = team.recentForm,
+                                        badgeSize = 18.dp
+                                    )
                                 }
                             }
                         }
@@ -262,7 +250,11 @@ fun TeamDetailScreen(
                     .fillMaxWidth()
             ) {
                 when (selectedTab) {
-                    0 -> TeamRosterTab(roster = roster, onPlayerClick = onPlayerClick)
+                    0 -> TeamRosterTab(
+                        roster = roster,
+                        isRefreshing = isRefreshing,
+                        onPlayerClick = onPlayerClick
+                    )
                     1 -> TeamMatchesTab(
                         matches = upcoming,
                         emptyText = "Предстоящих матчей команды пока нет.",
@@ -282,6 +274,7 @@ fun TeamDetailScreen(
 @Composable
 private fun TeamRosterTab(
     roster: List<Player>,
+    isRefreshing: Boolean,
     onPlayerClick: (String) -> Unit
 ) {
     val extended = LocalChlhlColors.current
@@ -291,7 +284,11 @@ private fun TeamRosterTab(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Состав команды появится после загрузки данных игроков с www.chlhl.ru.",
+                text = if (isRefreshing) {
+                    "Загружаем состав и статистику игроков с www.chlhl.ru…"
+                } else {
+                    "Состав команды появится после загрузки данных игроков с www.chlhl.ru. Потяните вниз, чтобы обновить."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -305,7 +302,12 @@ private fun TeamRosterTab(
         PlayerPosition.FORWARD to "Нападающие",
         PlayerPosition.UNKNOWN to "Состав"
     ).mapNotNull { (pos, title) ->
-        val list = roster.filter { it.position == pos }.sortedBy { it.jerseyNumber ?: 99 }
+        val list = roster.filter { it.position == pos }.sortedWith(
+            compareByDescending<Player> { it.points }
+                .thenByDescending { it.goals }
+                .thenBy { it.jerseyNumber ?: 99 }
+                .thenBy { it.fullName }
+        )
         if (list.isEmpty()) null else title to list
     }
 
@@ -355,9 +357,9 @@ private fun TeamRosterTab(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val meta = listOfNotNull(
+                                player.position.takeIf { it != PlayerPosition.UNKNOWN }?.displayNameRu,
                                 player.stickHand.displayNameRu.takeIf { it != "—" }?.let { "Хват: $it" },
-                                player.heightCm?.let { "$it см" },
-                                player.weightKg?.let { "$it кг" }
+                                if (player.penaltyMinutes > 0) "Штр: ${player.penaltyMinutes} мин" else null
                             ).joinToString(" · ")
                             if (meta.isNotBlank()) {
                                 Text(

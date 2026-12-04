@@ -527,5 +527,133 @@ class ChlhlHtmlParserTest {
         assertEquals("Прогресс-Б", players[0].divisionName)
         assertEquals(16, players[0].points)
     }
+
+    @Test
+    fun parsePlayersList_handlesJoinSportCustomTableBemAndTeamRosterPages() {
+        val customStatsHtml = """
+            <html><body>
+              <div class="blk-tournamentheader">
+                <h1 class="blk-tournamentheader__title">Открытый чемпионат ЧЛХЛ. Любитель-А</h1>
+              </div>
+              <div class="custom-table custom-table--stats">
+                <div class="custom-table__head">
+                  <div class="custom-table__cell">Игрок</div>
+                  <div class="custom-table__cell">Команда</div>
+                  <div class="custom-table__cell">И</div>
+                  <div class="custom-table__cell">Ш</div>
+                  <div class="custom-table__cell">П</div>
+                  <div class="custom-table__cell">О</div>
+                  <div class="custom-table__cell">Штр</div>
+                </div>
+                <div class="custom-table__row">
+                  <div class="custom-table__cell custom-table__cell--player"><a href="/player/101">#17 Смирнов Алексей</a></div>
+                  <div class="custom-table__cell custom-table__cell--team"><a href="/team/55"><img alt="Урал-Сталь" src="/logo.png" /></a></div>
+                  <div class="custom-table__cell custom-table__cell--games">14</div>
+                  <div class="custom-table__cell custom-table__cell--goals">11</div>
+                  <div class="custom-table__cell custom-table__cell--assists">9</div>
+                  <div class="custom-table__cell custom-table__cell--points">20</div>
+                  <div class="custom-table__cell custom-table__cell--pim">8</div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val parsedStats = parser.parsePlayersList(customStatsHtml, "$baseUrl/tournament/201/stats")
+        assertEquals(1, parsedStats.size)
+        assertEquals("Смирнов Алексей", parsedStats[0].fullName)
+        assertEquals(17, parsedStats[0].jerseyNumber)
+        assertEquals("Урал-Сталь", parsedStats[0].currentTeamName)
+        assertEquals("Любитель-А", parsedStats[0].divisionName)
+        assertEquals(14, parsedStats[0].gamesPlayed)
+        assertEquals(11, parsedStats[0].goals)
+        assertEquals(9, parsedStats[0].assists)
+        assertEquals(20, parsedStats[0].points)
+        assertEquals(8, parsedStats[0].penaltyMinutes)
+
+        val teamPageHtml = """
+            <html><body>
+              <h1 class="blk-team__title">Урал-Сталь</h1>
+              <section class="team-roster">
+                <h3>Вратари</h3>
+                <div class="blk-tplayers__item">
+                  <span class="jersey">#30</span>
+                  <a href="/player/100">Орлов Игорь</a>
+                </div>
+                <h3>Нападающие</h3>
+                <div class="blk-tplayers__item">
+                  <a href="/player/101">Алексей Смирнов</a>
+                  <span>№17</span>
+                </div>
+              </section>
+            </body></html>
+        """.trimIndent()
+
+        val teamRoster = parser.parsePlayersList(
+            html = teamPageHtml,
+            baseUrl = "$baseUrl/team/55",
+            defaultTeamName = "Урал-Сталь",
+            defaultDivisionName = "Любитель-А"
+        )
+        assertEquals(2, teamRoster.size)
+        val goalie = teamRoster.first { it.fullName == "Орлов Игорь" }
+        assertEquals(PlayerPosition.GOALIE, goalie.position)
+        assertEquals(30, goalie.jerseyNumber)
+
+        val knownTeams = listOf(
+            com.example.data.model.Team(
+                id = parser.stableId("team", "Урал-Сталь"),
+                name = "Урал-Сталь",
+                divisionId = parser.stableId("div", "Любитель-А"),
+                divisionName = "Любитель-А",
+                sourceUrl = "$baseUrl/team/55"
+            )
+        )
+        val teamlessStats = parsedStats.map {
+            it.copy(
+                id = parser.stableId("player", "${it.fullName}|unknown"),
+                currentTeamId = parser.stableId("team", "unknown"),
+                currentTeamName = "Команда не указана"
+            )
+        }
+        val merged = parser.mergePlayers(teamRoster + teamlessStats, knownTeams)
+        assertEquals(2, merged.size)
+        val forward = merged.first { it.sourceUrl == "$baseUrl/player/101" }
+        assertEquals("Урал-Сталь", forward.currentTeamName)
+        assertEquals(14, forward.gamesPlayed)
+        assertEquals(11, forward.goals)
+        assertEquals(9, forward.assists)
+        assertEquals(20, forward.points)
+        assertEquals(8, forward.penaltyMinutes)
+    }
+
+    @Test
+    fun discoverTournamentSubLinks_andStandingsTeamUrls_supportQueryTabsAndLinks() {
+        val tournamentHtml = """
+            <html><body>
+              <div class="tabs">
+                <a href="/tournament/305?tab=tables">Таблица</a>
+                <a href="/tournament/305?tab=stats">Статистика игроков</a>
+                <a href="/tournament/305?tab=teams">Команды</a>
+                <a href="/tournament/305/calendar">Календарь</a>
+              </div>
+              <table>
+                <thead><tr><th>М</th><th>Команда</th><th>И</th><th>О</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td><a href="/team/91">Грифоны</a></td><td>6</td><td>12</td></tr>
+                </tbody>
+              </table>
+            </body></html>
+        """.trimIndent()
+
+        val subLinks = parser.discoverTournamentSubLinks(tournamentHtml, "$baseUrl/tournament/305")
+        assertTrue(subLinks.statsUrls.contains("$baseUrl/tournament/305?tab=stats"))
+        assertTrue(subLinks.teamsUrls.contains("$baseUrl/tournament/305?tab=teams"))
+        assertEquals("$baseUrl/tournament/305/calendar", subLinks.calendarUrl)
+
+        val teams = parser.parseTeamsFromCards(tournamentHtml, "$baseUrl/tournament/305")
+        assertEquals(1, teams.size)
+        assertEquals("Грифоны", teams[0].name)
+        assertEquals("$baseUrl/team/91", teams[0].sourceUrl)
+    }
 }
 
