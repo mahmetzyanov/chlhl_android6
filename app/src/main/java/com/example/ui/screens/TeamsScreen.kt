@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.Team
 import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
+import com.example.ui.components.FormBadgeStrip
 import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.ShimmerListSkeleton
 import com.example.ui.components.SyncErrorBanner
@@ -542,27 +543,7 @@ private fun TeamOverviewCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            overview.recentForm.forEach { res ->
-                                val bg = when (res) {
-                                    "В" -> extended.playoffAccent
-                                    "П" -> extended.liveAccent
-                                    else -> MaterialTheme.colorScheme.outline
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(bg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = res,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
+                            FormBadgeStrip(form = overview.recentForm, badgeSize = 19.dp)
                         }
                     } else if (hasAvg) {
                         Text(

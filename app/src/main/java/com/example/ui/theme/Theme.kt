@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.model.ThemeMode
 
-private val LightIceColorScheme = lightColorScheme(
+private val LightFlashscoreColorScheme = lightColorScheme(
     primary = IceLightPrimary,
     onPrimary = Color.White,
     primaryContainer = IceLightPrimaryContainer,
@@ -50,7 +50,7 @@ private val LightIceColorScheme = lightColorScheme(
     onErrorContainer = IceLightOnLiveContainer
 )
 
-private val DarkArenaColorScheme = darkColorScheme(
+private val DarkFlashscoreColorScheme = darkColorScheme(
     primary = ArenaDarkPrimary,
     onPrimary = ArenaDarkOnPrimary,
     primaryContainer = ArenaDarkPrimaryContainer,
@@ -76,7 +76,14 @@ private val DarkArenaColorScheme = darkColorScheme(
 )
 
 data class ChlhlExtendedColors(
+    val headerBackground: Color,
+    val headerContent: Color,
+    val headerSecondary: Color,
+    val sectionHeaderBg: Color,
     val playoffAccent: Color,
+    val winGreen: Color,
+    val drawAmber: Color,
+    val lossRed: Color,
     val awardGold: Color,
     val liveAccent: Color,
     val liveContainer: Color,
@@ -86,7 +93,14 @@ data class ChlhlExtendedColors(
 
 val LocalChlhlColors = staticCompositionLocalOf {
     ChlhlExtendedColors(
+        headerBackground = FlashscoreNavy,
+        headerContent = Color.White,
+        headerSecondary = Color(0xFF9EB3BE),
+        sectionHeaderBg = IceLightSurfaceVariant,
         playoffAccent = PlayoffGreenLight,
+        winGreen = PlayoffGreenLight,
+        drawAmber = AwardGoldLight,
+        lossRed = LossRedLight,
         awardGold = AwardGoldLight,
         liveAccent = IceLightLiveRed,
         liveContainer = IceLightLiveContainer,
@@ -96,9 +110,9 @@ val LocalChlhlColors = staticCompositionLocalOf {
 }
 
 private val ChlhlShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp)
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(14.dp)
 )
 
 @Composable
@@ -121,14 +135,21 @@ fun ChlhlTheme(
         useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        useDark -> DarkArenaColorScheme
-        else -> LightIceColorScheme
+        useDark -> DarkFlashscoreColorScheme
+        else -> LightFlashscoreColorScheme
     }
 
     val colorScheme = animateColorScheme(targetScheme)
     val extendedColors = if (useDark) {
         ChlhlExtendedColors(
+            headerBackground = FlashscoreNavyDark,
+            headerContent = Color.White,
+            headerSecondary = Color(0xFF8EA3AE),
+            sectionHeaderBg = ArenaDarkSurfaceVariant,
             playoffAccent = PlayoffGreenDark,
+            winGreen = PlayoffGreenDark,
+            drawAmber = AwardGoldDark,
+            lossRed = LossRedDark,
             awardGold = AwardGoldDark,
             liveAccent = ArenaDarkLiveRed,
             liveContainer = ArenaDarkLiveContainer,
@@ -137,7 +158,14 @@ fun ChlhlTheme(
         )
     } else {
         ChlhlExtendedColors(
+            headerBackground = FlashscoreNavy,
+            headerContent = Color.White,
+            headerSecondary = Color(0xFFA6BBC6),
+            sectionHeaderBg = IceLightSurfaceVariant,
             playoffAccent = PlayoffGreenLight,
+            winGreen = PlayoffGreenLight,
+            drawAmber = AwardGoldLight,
+            lossRed = LossRedLight,
             awardGold = AwardGoldLight,
             liveAccent = IceLightLiveRed,
             liveContainer = IceLightLiveContainer,
@@ -151,7 +179,8 @@ fun ChlhlTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             val insetsController = WindowCompat.getInsetsController(window, view)
-            insetsController.isAppearanceLightStatusBars = !useDark
+            // Top bar uses dark Flashscore navy (#001E28) in both light and dark modes
+            insetsController.isAppearanceLightStatusBars = false
             insetsController.isAppearanceLightNavigationBars = !useDark
         }
     }
@@ -168,7 +197,7 @@ fun ChlhlTheme(
 
 @Composable
 private fun animateColorScheme(target: ColorScheme): ColorScheme {
-    val animSpec = tween<Color>(durationMillis = 240)
+    val animSpec = tween<Color>(durationMillis = 220)
     val primary by animateColorAsState(target.primary, animSpec, label = "theme_primary")
     val onPrimary by animateColorAsState(target.onPrimary, animSpec, label = "theme_on_primary")
     val primaryContainer by animateColorAsState(target.primaryContainer, animSpec, label = "theme_primary_container")

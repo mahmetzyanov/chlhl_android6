@@ -120,11 +120,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(isDarkTheme) {
                 enableEdgeToEdge(
-                    statusBarStyle = if (isDarkTheme) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    },
+                    statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
                     navigationBarStyle = if (isDarkTheme) {
                         SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                     } else {
@@ -209,25 +205,25 @@ private fun ChlhlAppShell(
 
     val topDestinations = listOf(
         TopLevelDestination(
-            route = LeagueRoute,
-            labelRes = R.string.nav_league,
-            selectedIcon = Icons.Filled.EmojiEvents,
-            unselectedIcon = Icons.Outlined.EmojiEvents,
-            testTag = "nav_league"
-        ),
-        TopLevelDestination(
-            route = PlayersRoute,
-            labelRes = R.string.nav_players,
-            selectedIcon = Icons.Filled.Groups,
-            unselectedIcon = Icons.Outlined.Groups,
-            testTag = "nav_players"
-        ),
-        TopLevelDestination(
             route = MatchesRoute,
             labelRes = R.string.nav_matches,
             selectedIcon = Icons.Filled.SportsHockey,
             unselectedIcon = Icons.Outlined.SportsHockey,
             testTag = "nav_matches"
+        ),
+        TopLevelDestination(
+            route = FavoritesRoute,
+            labelRes = R.string.nav_favorites,
+            selectedIcon = Icons.Filled.Favorite,
+            unselectedIcon = Icons.Outlined.FavoriteBorder,
+            testTag = "nav_favorites"
+        ),
+        TopLevelDestination(
+            route = LeagueRoute,
+            labelRes = R.string.nav_league,
+            selectedIcon = Icons.Filled.EmojiEvents,
+            unselectedIcon = Icons.Outlined.EmojiEvents,
+            testTag = "nav_league"
         ),
         TopLevelDestination(
             route = TeamsRoute,
@@ -237,11 +233,11 @@ private fun ChlhlAppShell(
             testTag = "nav_teams"
         ),
         TopLevelDestination(
-            route = FavoritesRoute,
-            labelRes = R.string.nav_favorites,
-            selectedIcon = Icons.Filled.Favorite,
-            unselectedIcon = Icons.Outlined.FavoriteBorder,
-            testTag = "nav_favorites"
+            route = PlayersRoute,
+            labelRes = R.string.nav_players,
+            selectedIcon = Icons.Filled.Groups,
+            unselectedIcon = Icons.Outlined.Groups,
+            testTag = "nav_players"
         )
     )
 
@@ -258,7 +254,7 @@ private fun ChlhlAppShell(
         currentDestination?.hasRoute<LeagueRoute>() == true -> "Лига · ЧЛХЛ"
         currentDestination?.hasRoute<PlayersRoute>() == true -> "Игроки · ЧЛХЛ"
         currentDestination?.hasRoute<FavoritesRoute>() == true -> "Избранное"
-        else -> "Матчи · ЧЛХЛ"
+        else -> "ЧЛХЛ"
     }
 
     fun navigateTopLevel(route: Any) {
@@ -333,7 +329,8 @@ private fun ChlhlAppShell(
                             isDarkTheme = isDarkTheme,
                             onToggleTheme = { viewModel.toggleLightDarkTheme(isDarkTheme) },
                             onRefreshClick = viewModel::refreshNow,
-                            onSettingsClick = { navController.navigate(SettingsRoute) }
+                            onSettingsClick = { navController.navigate(SettingsRoute) },
+                            liveMatchesCount = uiState.liveMatchesCount
                         )
                     }
                 },
@@ -409,6 +406,11 @@ private fun ChlhlAppShell(
                                 },
                                 onTeamClick = { teamId ->
                                     navController.navigate(TeamDetailRoute(teamId))
+                                },
+                                onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
+                                onOpenDivisionStandings = { divisionId ->
+                                    viewModel.openLeagueDivision(divisionId)
+                                    navigateTopLevel(LeagueRoute)
                                 }
                             )
                         }
@@ -493,8 +495,17 @@ private fun ChlhlAppShell(
                         composable<MatchDetailRoute> { entry ->
                             val route = entry.toRoute<MatchDetailRoute>()
                             val match = uiState.matches.firstOrNull { it.id == route.matchId }
+                            val divStandings = match?.let { uiState.standingsForDivision(it.divisionId) }.orEmpty()
+                            val h2h = match?.let { uiState.headToHeadMatches(it.homeTeamId, it.awayTeamId) }.orEmpty()
+                            val homeForm = match?.let { uiState.recentFormForTeam(it.homeTeamId) }.orEmpty()
+                            val awayForm = match?.let { uiState.recentFormForTeam(it.awayTeamId) }.orEmpty()
                             MatchDetailScreen(
                                 match = match,
+                                divisionStandings = divStandings,
+                                headToHeadMatches = h2h,
+                                homeForm = homeForm,
+                                awayForm = awayForm,
+                                favoriteTeamIds = uiState.favoriteTeamIds,
                                 isRefreshing = uiState.isDetailRefreshing,
                                 onBackClick = { navController.popBackStack() },
                                 onRefreshDetail = viewModel::refreshMatchDetail,
@@ -503,7 +514,11 @@ private fun ChlhlAppShell(
                                 },
                                 onPlayerClick = { playerId ->
                                     navController.navigate(PlayerDetailRoute(playerId))
-                                }
+                                },
+                                onMatchClick = { matchId ->
+                                    navController.navigate(MatchDetailRoute(matchId))
+                                },
+                                onToggleFavoriteTeam = viewModel::toggleFavoriteTeam
                             )
                         }
 

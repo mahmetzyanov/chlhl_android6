@@ -271,4 +271,75 @@ class ChlhlSyncFlowTest {
         ).filteredTeamOverviews
         assertEquals(listOf("Молния"), div2Only.map { it.team.name })
     }
+
+    @Test
+    fun flashscoreMatchGroupingFormAndH2h_workCorrectly() {
+        val debutant = Division("div_deb", "Дебютант")
+        val progressA = Division("div_pa", "Прогресс-А")
+        val mLive = HockeyMatch(
+            id = "m_live",
+            divisionId = "div_pa",
+            divisionName = "Прогресс-А",
+            homeTeamId = "t_1",
+            homeTeamName = "Металлург",
+            awayTeamId = "t_2",
+            awayTeamName = "Сталь",
+            startEpochMillis = 2_000L,
+            dateLabel = "04.12.2026",
+            timeLabel = "20:00",
+            arenaName = "ЛД «Трактор»",
+            status = MatchStatus.LIVE,
+            homeScore = 2,
+            awayScore = 1
+        )
+        val mUpcoming = HockeyMatch(
+            id = "m_up",
+            divisionId = "div_deb",
+            divisionName = "Дебютант",
+            homeTeamId = "t_3",
+            homeTeamName = "Восход",
+            awayTeamId = "t_4",
+            awayTeamName = "Искра",
+            startEpochMillis = 3_000L,
+            dateLabel = "05.12.2026",
+            timeLabel = "19:00",
+            arenaName = "Молния",
+            status = MatchStatus.UPCOMING
+        )
+        val mFinished = HockeyMatch(
+            id = "m_fin",
+            divisionId = "div_pa",
+            divisionName = "Прогресс-А",
+            homeTeamId = "t_2",
+            homeTeamName = "Сталь",
+            awayTeamId = "t_1",
+            awayTeamName = "Металлург",
+            startEpochMillis = 1_000L,
+            dateLabel = "01.12.2026",
+            timeLabel = "18:30",
+            arenaName = "ЛД «Трактор»",
+            status = MatchStatus.FINISHED,
+            homeScore = 1,
+            awayScore = 4
+        )
+        val state = com.example.ui.viewmodel.MainUiState(
+            divisions = listOf(progressA, debutant),
+            matches = listOf(mFinished, mUpcoming, mLive)
+        )
+
+        // Default MatchTab.ALL orders LIVE -> UPCOMING -> FINISHED
+        assertEquals(
+            listOf("m_live", "m_up", "m_fin"),
+            state.filteredMatches.map { it.id }
+        )
+
+        // Division grouping follows official CHLHL order (Дебютант before Прогресс-А)
+        val grouped = state.groupedFilteredMatchesByDivision
+        assertEquals(listOf("Дебютант", "Прогресс-А"), grouped.map { it.first.name })
+
+        // Recent form and H2H reflect finished meetings between teams
+        assertEquals(listOf("В"), state.recentFormForTeam("t_1"))
+        assertEquals(listOf("П"), state.recentFormForTeam("t_2"))
+        assertEquals(listOf("m_fin"), state.headToHeadMatches("t_1", "t_2").map { it.id })
+    }
 }

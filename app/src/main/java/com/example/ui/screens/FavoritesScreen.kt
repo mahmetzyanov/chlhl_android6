@@ -51,6 +51,8 @@ import com.example.data.model.StandingRow
 import com.example.data.model.Team
 import com.example.notification.UpcomingMatchFilter
 import com.example.ui.components.ChlhlPullToRefreshBox
+import com.example.ui.components.FlashscoreMatchRow
+import com.example.ui.components.FormBadgeStrip
 import com.example.ui.components.SyncErrorBanner
 import com.example.ui.components.TeamLogoBadge
 import com.example.ui.theme.LocalChlhlColors
@@ -280,12 +282,14 @@ fun FavoritesScreen(
 
                     items(state.favoriteTeams, key = { "fav_team_${it.id}" }) { team ->
                         val standing = state.standingForTeam(team.id)
+                        val form = state.recentFormForTeam(team.id)
                         val nextMatch = state.favoriteUpcomingMatches.firstOrNull {
                             it.homeTeamId == team.id || it.awayTeamId == team.id
                         }
                         FavoriteTeamTrackingCard(
                             team = team,
                             standing = standing,
+                            recentForm = form,
                             nextMatch = nextMatch,
                             onTeamClick = { onTeamClick(team.id) },
                             onToggleFavorite = { onToggleFavoriteTeam(team.id) },
@@ -296,36 +300,82 @@ fun FavoritesScreen(
                 }
 
                 if (state.favoriteUpcomingMatches.isNotEmpty()) {
-                    item(key = "fav_upcoming_header") {
-                        Text(
-                            text = "Ближайшие матчи моих команд",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)
-                        )
-                    }
-                    items(state.favoriteUpcomingMatches.take(10), key = { "up_${it.id}" }) { match ->
-                        MatchCard(
-                            match = match,
-                            onClick = { onMatchClick(match.id) },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                    item(key = "fav_upcoming_group") {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(0.8.dp, extended.cardBorder)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(extended.sectionHeaderBg)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "БЛИЖАЙШИЕ МАТЧИ МОИХ КОМАНД",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                state.favoriteUpcomingMatches.take(10).forEach { match ->
+                                    HorizontalDivider(thickness = 0.75.dp, color = extended.cardBorder)
+                                    FlashscoreMatchRow(
+                                        match = match,
+                                        favoriteTeamIds = state.favoriteTeamIds,
+                                        showDateInTimeColumn = true,
+                                        onClick = { onMatchClick(match.id) },
+                                        onToggleFavoriteTeam = onToggleFavoriteTeam,
+                                        onTeamClick = onTeamClick
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 if (state.favoritePastMatches.isNotEmpty()) {
-                    item(key = "fav_past_header") {
-                        Text(
-                            text = "Прошедшие матчи моих команд",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)
-                        )
-                    }
-                    items(state.favoritePastMatches.take(5), key = { "past_${it.id}" }) { match ->
-                        MatchCard(
-                            match = match,
-                            onClick = { onMatchClick(match.id) },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                    item(key = "fav_past_group") {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(0.8.dp, extended.cardBorder)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(extended.sectionHeaderBg)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "ПРОШЕДШИЕ МАТЧИ МОИХ КОМАНД",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                state.favoritePastMatches.take(5).forEach { match ->
+                                    HorizontalDivider(thickness = 0.75.dp, color = extended.cardBorder)
+                                    FlashscoreMatchRow(
+                                        match = match,
+                                        favoriteTeamIds = state.favoriteTeamIds,
+                                        showDateInTimeColumn = true,
+                                        onClick = { onMatchClick(match.id) },
+                                        onToggleFavoriteTeam = onToggleFavoriteTeam,
+                                        onTeamClick = onTeamClick
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -356,6 +406,7 @@ fun FavoritesScreen(
 private fun FavoriteTeamTrackingCard(
     team: Team,
     standing: StandingRow?,
+    recentForm: List<String>,
     nextMatch: HockeyMatch?,
     onTeamClick: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -479,6 +530,21 @@ private fun FavoriteTeamTrackingCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (recentForm.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Последние игры:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FormBadgeStrip(form = recentForm, badgeSize = 18.dp)
+                }
             }
 
             if (nextMatch != null && onNextMatchClick != null) {

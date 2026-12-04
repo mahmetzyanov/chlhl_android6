@@ -67,6 +67,7 @@ import com.example.data.model.Player
 import com.example.data.model.StandingRow
 import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
+import com.example.ui.components.FormBadgeStrip
 import com.example.ui.components.PositionBadge
 import com.example.ui.components.ScrollableEmptyContainer
 import com.example.ui.components.ShimmerListSkeleton
@@ -126,7 +127,7 @@ fun LeagueScreen(
         ScrollableTabRow(
             selectedTabIndex = selectedSubTabIndex,
             edgePadding = 16.dp,
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = MaterialTheme.colorScheme.surface,
             divider = { HorizontalDivider(color = LocalChlhlColors.current.cardBorder) }
         ) {
             subTabs.forEach { tab ->
@@ -165,6 +166,7 @@ fun LeagueScreen(
                     totalFavoriteTeamsCount = state.favoriteTeamIds.size,
                     siteBaseUrl = state.preferences.siteBaseUrl,
                     isRefreshing = state.isRefreshing,
+                    teamFormLookup = { teamId -> state.recentFormForTeam(teamId) },
                     onSyncStandings = onSyncStandings,
                     onToggleFavoriteTeam = onToggleFavoriteTeam,
                     onOpenFavorites = onOpenFavorites,
@@ -209,6 +211,7 @@ private fun StandingsTableContent(
     totalFavoriteTeamsCount: Int,
     siteBaseUrl: String,
     isRefreshing: Boolean,
+    teamFormLookup: (String) -> List<String>,
     onSyncStandings: () -> Unit,
     onToggleFavoriteTeam: (StandingRow) -> Unit,
     onOpenFavorites: () -> Unit,
@@ -447,13 +450,13 @@ private fun StandingsTableContent(
             Card(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, extended.cardBorder)
+                border = BorderStroke(0.8.dp, extended.cardBorder)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .background(extended.sectionHeaderBg)
                             .padding(vertical = 10.dp, horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -521,6 +524,7 @@ private fun StandingsTableContent(
                                 ascending = sortAscending,
                                 onClick = { onHeaderClick(StandingsSortColumn.POINTS) }
                             )
+                            TableHeaderCell("Форма", 112.dp)
                         }
                     }
 
@@ -617,7 +621,10 @@ private fun StandingsTableContent(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                 }
-                                Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(horizontalScroll),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     TableStatCell(row.gamesPlayed.toString(), 36.dp)
                                     TableStatCell(row.wins.toString(), 36.dp)
                                     TableStatCell(row.overtimeWins.toString(), 36.dp)
@@ -627,6 +634,21 @@ private fun StandingsTableContent(
                                     val diffText = if (row.goalDiff > 0) "+${row.goalDiff}" else row.goalDiff.toString()
                                     TableStatCell(diffText, 44.dp)
                                     TableStatCell(row.points.toString(), 42.dp, highlighted = true)
+                                    val form = teamFormLookup(row.teamId)
+                                    Box(
+                                        modifier = Modifier.width(112.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (form.isNotEmpty()) {
+                                            FormBadgeStrip(form = form, badgeSize = 18.dp)
+                                        } else {
+                                            Text(
+                                                text = "—",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

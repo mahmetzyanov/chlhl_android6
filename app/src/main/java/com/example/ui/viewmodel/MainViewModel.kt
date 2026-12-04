@@ -29,9 +29,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class MatchTab(val titleRu: String) {
-    UPCOMING("Предстоящие"),
-    LIVE("Идут сейчас"),
-    PAST("Прошедшие")
+    ALL("Все"),
+    LIVE("LIVE"),
+    UPCOMING("Календарь"),
+    PAST("Итоги")
 }
 
 enum class LeagueSubTab(val titleRu: String) {
@@ -77,7 +78,7 @@ data class TeamOverview(
 }
 
 data class FilterState(
-    val selectedMatchTab: MatchTab = MatchTab.UPCOMING,
+    val selectedMatchTab: MatchTab = MatchTab.ALL,
     val selectedMatchDivisionId: String? = null,
     val selectedArena: String? = null,
     val selectedMatchTeamId: String? = null,
@@ -111,6 +112,7 @@ data class MainUiState(
 ) {
     val isRefreshing: Boolean get() = syncState is SyncState.Syncing
     val hasAnyData: Boolean get() = matches.isNotEmpty() || standings.isNotEmpty() || players.isNotEmpty() || teams.isNotEmpty()
+    val allMatchesCount: Int get() = matches.size
     val upcomingMatchesCount: Int get() = matches.count { it.status == MatchStatus.UPCOMING || it.status == MatchStatus.POSTPONED }
     val liveMatchesCount: Int get() = matches.count { it.status == MatchStatus.LIVE }
     val finishedMatchesCount: Int get() = matches.count { it.status == MatchStatus.FINISHED }
@@ -119,18 +121,35 @@ data class MainUiState(
         get() = matches.map { it.arenaName }.filter { it.isNotBlank() }.distinct().sorted()
 
     private val tabScopedMatches: List<HockeyMatch>
-        get() = matches.filter { m ->
-            when (filters.selectedMatchTab) {
-                MatchTab.UPCOMING -> m.status == MatchStatus.UPCOMING || m.status == MatchStatus.POSTPONED
-                MatchTab.LIVE -> m.status == MatchStatus.LIVE
-                MatchTab.PAST -> m.status == MatchStatus.FINISHED
+        get() = when (filters.selectedMatchTab) {
+            MatchTab.ALL -> matches.sortedWith { a, b ->
+                val rankA = when (a.status) {
+                    MatchStatus.LIVE -> 0
+                    MatchStatus.UPCOMING, MatchStatus.POSTPONED -> 1
+                    MatchStatus.FINISHED -> 2
+                }
+                val rankB = when (b.status) {
+                    MatchStatus.LIVE -> 0
+                    MatchStatus.UPCOMING, MatchStatus.POSTPONED -> 1
+                    MatchStatus.FINISHED -> 2
+                }
+                if (rankA != rankB) {
+                    rankA.compareTo(rankB)
+                } else if (rankA == 2) {
+                    b.startEpochMillis.compareTo(a.startEpochMillis)
+                } else {
+                    a.startEpochMillis.compareTo(b.startEpochMillis)
+                }
             }
-        }.let { list ->
-            if (filters.selectedMatchTab == MatchTab.PAST) {
-                list.sortedByDescending { it.startEpochMillis }
-            } else {
-                list.sortedBy { it.startEpochMillis }
-            }
+            MatchTab.UPCOMING -> matches
+                .filter { it.status == MatchStatus.UPCOMING || it.status == MatchStatus.POSTPONED }
+                .sortedBy { it.startEpochMillis }
+            MatchTab.LIVE -> matches
+                .filter { it.status == MatchStatus.LIVE }
+                .sortedBy { it.startEpochMillis }
+            MatchTab.PAST -> matches
+                .filter { it.status == MatchStatus.FINISHED }
+                .sortedByDescending { it.startEpochMillis }
         }
 
     val availableDatesForTab: List<Pair<String, Int>>
@@ -172,6 +191,27 @@ data class MainUiState(
 
     val groupedFilteredMatches: Map<String, List<HockeyMatch>>
         get() = filteredMatches.groupBy { it.dateLabel }
+
+    val groupedFilteredMatchesByDivision: List<Pair<Division, List<HockeyMatch>>>
+        get() {
+            val divById = divisions.associateBy { it.id }
+            return filteredMatches
+                .groupBy { it.divisionId.ifBlank { it.divisionName } }
+                .entries
+                .map { (key, list) ->
+                    val first = list.first()
+                    val div = divById[first.divisionId] ?: Division(
+                        id = key,
+                        name = first.divisionName.ifBlank { "ЧЛХЛ" }
+                    )
+                    div to list
+                }
+                .sortedWith(
+                    compareBy<Pair<Division, List<HockeyMatch>>> {
+                        ChlhlSiteConfig.divisionSortOrder(it.first.name)
+                    }.thenBy { it.first.name }
+                )
+        }
 
     val activeLeagueDivisionId: String?
         get() = filters.selectedLeagueDivisionId
@@ -262,6 +302,42 @@ data class MainUiState(
         }
 
     fun standingForTeam(teamId: String): StandingRow? = standings.firstOrNull { it.teamId == teamId }
+
+    fun standingsForDivision(divisionId: String): List<StandingRow> =
+        standings.filter { it.divisionId == divisionId }.sortedBy { it.rank }
+
+    fun recentFormForTeam(teamId: String, limit: Int = 5): List<String> {
+        val fromTeam = teams.firstOrNull { it.id == teamId }?.recentForm.orEmpty()
+        if (fromTeam.isNotEmpty()) return fromTeam.take(limit)
+        return matches
+            .filter { it.status == MatchStatus.FINISHED && (it.homeTeamId == teamId || it.awayTeamId == teamId) }
+            .sortedByDescending { it.startEpochMillis }
+            .take(limit)
+            .mapNotNull { m ->
+                val h = m.homeScore ?: return@mapNotNull null
+                val a = m.awayScore ?: return@mapNotNull null
+                val isHome = m.homeTeamId == teamId
+                val teamScore = if (isHome) h else a
+                val oppScore = if (isHome) a else h
+                when {
+                    teamScore > oppScore -> "В"
+                    teamScore < oppScore -> "П"
+                    else -> "Н"
+                }
+            }
+    }
+
+    fun headToHeadMatches(teamAId: String, teamBId: String): List<HockeyMatch> {
+        if (teamAId.isBlank() || teamBId.isBlank()) return emptyList()
+        return matches
+            .filter { m ->
+                m.status == MatchStatus.FINISHED && (
+                    (m.homeTeamId == teamAId && m.awayTeamId == teamBId) ||
+                        (m.homeTeamId == teamBId && m.awayTeamId == teamAId)
+                    )
+            }
+            .sortedByDescending { it.startEpochMillis }
+    }
 
     val allTeamOverviews: List<TeamOverview>
         get() {
@@ -581,6 +657,15 @@ class MainViewModel(
 
     fun selectLeagueDivision(divisionId: String?) {
         filterState.update { it.copy(selectedLeagueDivisionId = divisionId) }
+    }
+
+    fun openLeagueDivision(divisionId: String) {
+        filterState.update {
+            it.copy(
+                selectedLeagueDivisionId = divisionId,
+                selectedLeagueSubTab = LeagueSubTab.STANDINGS
+            )
+        }
     }
 
     fun selectLeagueSubTab(subTab: LeagueSubTab) {

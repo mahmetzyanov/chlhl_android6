@@ -148,8 +148,10 @@ fun ChlhlTopAppBar(
     onToggleTheme: () -> Unit,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    liveMatchesCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val extended = LocalChlhlColors.current
     val infiniteTransition = rememberInfiniteTransition(label = "refresh_spin")
     val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -170,32 +172,53 @@ fun ChlhlTopAppBar(
     TopAppBar(
         modifier = modifier,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            titleContentColor = MaterialTheme.colorScheme.onBackground
+            containerColor = extended.headerBackground,
+            titleContentColor = extended.headerContent
         ),
         title = {
             Column {
-                AnimatedContent(
-                    targetState = title,
-                    transitionSpec = {
-                        (fadeIn(animationSpec = tween(200)) +
-                            slideInVertically(animationSpec = tween(200)) { it / 4 }) togetherWith
-                            (fadeOut(animationSpec = tween(140)) +
-                                slideOutVertically(animationSpec = tween(140)) { -it / 4 })
-                    },
-                    label = "top_bar_title_transition"
-                ) { currentTitle ->
-                    Text(
-                        text = currentTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = title,
+                        transitionSpec = {
+                            (fadeIn(animationSpec = tween(200)) +
+                                slideInVertically(animationSpec = tween(200)) { it / 4 }) togetherWith
+                                (fadeOut(animationSpec = tween(140)) +
+                                    slideOutVertically(animationSpec = tween(140)) { -it / 4 })
+                        },
+                        label = "top_bar_title_transition"
+                    ) { currentTitle ->
+                        Text(
+                            text = currentTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = extended.headerContent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (liveMatchesCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = extended.liveAccent
+                        ) {
+                            Text(
+                                text = "LIVE $liveMatchesCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = extended.headerSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -215,7 +238,7 @@ fun ChlhlTopAppBar(
                     } else {
                         "Переключить на тёмную тему"
                     },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = extended.headerSecondary
                 )
             }
             IconButton(
@@ -228,7 +251,7 @@ fun ChlhlTopAppBar(
                 Icon(
                     imageVector = Icons.Filled.Refresh,
                     contentDescription = stringResource(R.string.action_refresh),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = extended.headerContent,
                     modifier = Modifier.rotate(if (isRefreshing) rotation else 0f)
                 )
             }
@@ -241,7 +264,7 @@ fun ChlhlTopAppBar(
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = stringResource(R.string.action_settings),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = extended.headerSecondary
                 )
             }
         }
@@ -256,10 +279,13 @@ fun DetailTopAppBar(
     onBackClick: () -> Unit,
     actions: @Composable () -> Unit = {}
 ) {
+    val extended = LocalChlhlColors.current
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            titleContentColor = MaterialTheme.colorScheme.onBackground
+            containerColor = extended.headerBackground,
+            titleContentColor = extended.headerContent,
+            navigationIconContentColor = extended.headerContent,
+            actionIconContentColor = extended.headerContent
         ),
         navigationIcon = {
             IconButton(
@@ -270,7 +296,8 @@ fun DetailTopAppBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back)
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = extended.headerContent
                 )
             }
         },
@@ -279,6 +306,8 @@ fun DetailTopAppBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = extended.headerContent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -286,7 +315,7 @@ fun DetailTopAppBar(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = extended.headerSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -566,7 +595,7 @@ fun MatchStatusChip(
 ) {
     val extended = LocalChlhlColors.current
     val (label, containerColor, contentColor) = when (status) {
-        MatchStatus.LIVE -> Triple("LIVE", extended.liveContainer, extended.liveAccent)
+        MatchStatus.LIVE -> Triple("LIVE", extended.liveAccent, Color.White)
         MatchStatus.UPCOMING -> Triple(
             "Скоро",
             MaterialTheme.colorScheme.primaryContainer,
@@ -586,7 +615,7 @@ fun MatchStatusChip(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(4.dp),
         color = containerColor
     ) {
         Text(
@@ -594,7 +623,7 @@ fun MatchStatusChip(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = contentColor,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
     }
 }

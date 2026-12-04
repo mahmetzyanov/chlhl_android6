@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,13 +23,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccessTime
-import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Map
@@ -34,19 +38,28 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +71,8 @@ import com.example.data.model.HockeyMatch
 import com.example.data.model.MatchStatus
 import com.example.ui.components.ChlhlPullToRefreshBox
 import com.example.ui.components.EmptyDataCard
+import com.example.ui.components.FlashscoreDivisionHeader
+import com.example.ui.components.FlashscoreMatchRow
 import com.example.ui.components.MatchCalendarWidget
 import com.example.ui.components.MatchStatusChip
 import com.example.ui.components.ShimmerListSkeleton
@@ -71,7 +86,7 @@ import com.example.ui.theme.TabularTimeStyle
 import com.example.ui.viewmodel.MainUiState
 import com.example.ui.viewmodel.MatchTab
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MatchesScreen(
     state: MainUiState,
@@ -85,10 +100,17 @@ fun MatchesScreen(
     onRefresh: () -> Unit,
     onMatchClick: (String) -> Unit,
     onTeamClick: (String) -> Unit = {},
+    onToggleFavoriteTeam: (String) -> Unit = {},
+    onOpenDivisionStandings: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val extended = LocalChlhlColors.current
     val tabs = MatchTab.entries
-    val groupedMatches = state.groupedFilteredMatches
+    val selectedTabIndex = tabs.indexOf(state.filters.selectedMatchTab).coerceAtLeast(0)
+    val divisionGroups = state.groupedFilteredMatchesByDivision
+    val collapsedDivisions = remember { mutableStateMapOf<String, Boolean>() }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+
     val hasActiveFilter = state.filters.selectedMatchDivisionId != null ||
         state.filters.selectedArena != null ||
         state.filters.selectedMatchTeamId != null ||
@@ -96,282 +118,353 @@ fun MatchesScreen(
         state.filters.matchSearchQuery.isNotBlank() ||
         state.filters.onlyFavoriteTeamsInMatches
 
-    ChlhlPullToRefreshBox(
-        isRefreshing = state.isRefreshing,
-        onRefresh = onRefresh,
-        testTag = "matches_pull_to_refresh",
-        modifier = modifier.fillMaxSize()
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("matches_list"),
-            contentPadding = PaddingValues(bottom = 24.dp)
+    Column(modifier = modifier.fillMaxSize()) {
+        // Flashscore iOS-style top status tabs: Все | LIVE | Календарь | Итоги
+        TabRow(
+            selectedTabIndex = selectedTabIndex,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            indicator = { tabPositions ->
+                if (selectedTabIndex < tabPositions.size) {
+                    val activeColor = if (state.filters.selectedMatchTab == MatchTab.LIVE) {
+                        extended.liveAccent
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    TabRowDefaults.SecondaryIndicator(
+                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
+                        height = 2.5.dp,
+                        color = activeColor
+                    )
+                }
+            },
+            divider = { HorizontalDivider(color = extended.cardBorder) }
         ) {
-            item(key = "error_banner") {
-                SyncErrorBanner(
-                    syncState = state.syncState,
-                    lastSyncMillis = state.preferences.lastSyncMillis,
-                    onRetry = onRefresh
-                )
-            }
-
-            item(key = "match_tabs") {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    tabs.forEachIndexed { index, tab ->
-                        val count = when (tab) {
-                            MatchTab.UPCOMING -> state.upcomingMatchesCount
-                            MatchTab.LIVE -> state.liveMatchesCount
-                            MatchTab.PAST -> state.finishedMatchesCount
-                        }
-                        val label = if (count > 0) "${tab.titleRu} ($count)" else tab.titleRu
-                        SegmentedButton(
-                            selected = state.filters.selectedMatchTab == tab,
-                            onClick = { onSelectTab(tab) },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                            modifier = Modifier.testTag("match_tab_${tab.name.lowercase()}")
+            tabs.forEach { tab ->
+                val selected = state.filters.selectedMatchTab == tab
+                val isLiveTab = tab == MatchTab.LIVE
+                val count = when (tab) {
+                    MatchTab.ALL -> state.allMatchesCount
+                    MatchTab.LIVE -> state.liveMatchesCount
+                    MatchTab.UPCOMING -> state.upcomingMatchesCount
+                    MatchTab.PAST -> state.finishedMatchesCount
+                }
+                Tab(
+                    selected = selected,
+                    onClick = { onSelectTab(tab) },
+                    modifier = Modifier.testTag("match_tab_${tab.name.lowercase()}"),
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (isLiveTab && state.liveMatchesCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(extended.liveAccent)
+                                )
+                            }
                             Text(
-                                text = label,
+                                text = if (isLiveTab && count > 0) {
+                                    "${tab.titleRu} ($count)"
+                                } else {
+                                    tab.titleRu
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = when {
+                                    isLiveTab && state.liveMatchesCount > 0 -> extended.liveAccent
+                                    selected -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                     }
-                }
+                )
             }
+        }
 
-            if (state.matches.isNotEmpty()) {
-                item(key = "match_search") {
+        // Compact Flashscore date strip + expandable month grid
+        MatchCalendarWidget(
+            availableDatesForTab = state.availableDatesForTab,
+            matchCountsByDateForTab = state.matchCountsByDateForTab,
+            matchCountsByDateAll = state.matchCountsByDateAll,
+            selectedDateLabel = state.filters.selectedDateLabel,
+            onSelectDate = onSelectDate
+        )
+
+        // Collapsible search field
+        AnimatedVisibility(
+            visible = searchExpanded || state.filters.matchSearchQuery.isNotEmpty(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column {
                     OutlinedTextField(
                         value = state.filters.matchSearchQuery,
                         onValueChange = onSearchChange,
-                        placeholder = { Text("Поиск по команде, арене или дивизиону") },
+                        placeholder = { Text("Поиск команды, арены или дивизиона…") },
                         singleLine = true,
                         leadingIcon = {
                             Icon(imageVector = Icons.Filled.Search, contentDescription = null)
                         },
                         trailingIcon = {
-                            if (state.filters.matchSearchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchChange("") },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Очистить поиск матчей"
-                                    )
-                                }
+                            IconButton(
+                                onClick = {
+                                    onSearchChange("")
+                                    searchExpanded = false
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Закрыть поиск матчей"
+                                )
                             }
                         },
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                             .testTag("match_search_input")
                     )
+                    HorizontalDivider(color = extended.cardBorder)
                 }
             }
+        }
 
-            item(key = "match_calendar_widget") {
-                MatchCalendarWidget(
-                    availableDatesForTab = state.availableDatesForTab,
-                    matchCountsByDateForTab = state.matchCountsByDateForTab,
-                    matchCountsByDateAll = state.matchCountsByDateAll,
-                    selectedDateLabel = state.filters.selectedDateLabel,
-                    onSelectDate = onSelectDate
-                )
-            }
+        ChlhlPullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = onRefresh,
+            testTag = "matches_pull_to_refresh",
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("matches_list"),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                item(key = "error_banner") {
+                    SyncErrorBanner(
+                        syncState = state.syncState,
+                        lastSyncMillis = state.preferences.lastSyncMillis,
+                        onRetry = onRefresh
+                    )
+                }
 
-            if (state.divisions.isNotEmpty() || state.availableArenas.isNotEmpty() || state.preferences.favoriteTeamIds.isNotEmpty()) {
-                item(key = "match_filters") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (hasActiveFilter) {
-                            item(key = "clear_filters") {
+                if (state.matches.isNotEmpty()) {
+                    item(key = "match_filters") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            item(key = "search_toggle") {
+                                val active = searchExpanded || state.filters.matchSearchQuery.isNotBlank()
                                 FilterChip(
-                                    selected = false,
-                                    onClick = onClearFilters,
-                                    label = { Text("Сбросить") },
+                                    selected = active,
+                                    onClick = { searchExpanded = !searchExpanded },
+                                    label = { Text("Поиск") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Outlined.Clear,
-                                            contentDescription = "Сбросить фильтры",
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = "Поиск матчей",
                                             modifier = Modifier.size(16.dp)
                                         )
                                     },
-                                    modifier = Modifier.testTag("clear_match_filters_chip")
+                                    modifier = Modifier.testTag("match_search_toggle_btn")
                                 )
                             }
-                        }
 
-                        if (state.preferences.favoriteTeamIds.isNotEmpty()) {
-                            item(key = "fav_teams_filter") {
+                            if (hasActiveFilter) {
+                                item(key = "clear_filters") {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onClearFilters,
+                                        label = { Text("Сбросить") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Clear,
+                                                contentDescription = "Сбросить фильтры",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("clear_match_filters_chip")
+                                    )
+                                }
+                            }
+
+                            if (state.preferences.favoriteTeamIds.isNotEmpty()) {
+                                item(key = "fav_teams_filter") {
+                                    FilterChip(
+                                        selected = state.filters.onlyFavoriteTeamsInMatches,
+                                        onClick = onToggleFavoriteTeamsOnly,
+                                        label = { Text("Мои") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (state.filters.onlyFavoriteTeamsInMatches) {
+                                                    Icons.Filled.Star
+                                                } else {
+                                                    Icons.Outlined.StarOutline
+                                                },
+                                                contentDescription = null,
+                                                tint = if (state.filters.onlyFavoriteTeamsInMatches) {
+                                                    extended.awardGold
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("match_favorites_filter_chip")
+                                    )
+                                }
+                            }
+
+                            items(state.divisions, key = { "div_${it.id}" }) { division ->
+                                val selected = state.filters.selectedMatchDivisionId == division.id
                                 FilterChip(
-                                    selected = state.filters.onlyFavoriteTeamsInMatches,
-                                    onClick = onToggleFavoriteTeamsOnly,
-                                    label = { Text("Мои команды") },
+                                    selected = selected,
+                                    onClick = { onSelectDivision(if (selected) null else division.id) },
+                                    label = { Text(division.name) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                )
+                            }
+
+                            items(state.availableArenas, key = { "arena_$it" }) { arena ->
+                                val selected = state.filters.selectedArena == arena
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectArena(if (selected) null else arena) },
+                                    label = { Text(arena) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (state.filters.onlyFavoriteTeamsInMatches) {
-                                                Icons.Filled.Star
-                                            } else {
-                                                Icons.Outlined.StarOutline
-                                            },
+                                            imageVector = Icons.Outlined.LocationOn,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
-                                    },
-                                    modifier = Modifier.testTag("match_favorites_filter_chip")
+                                    }
                                 )
                             }
                         }
+                    }
+                }
 
-                        items(state.divisions, key = { "div_${it.id}" }) { division ->
-                            val selected = state.filters.selectedMatchDivisionId == division.id
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSelectDivision(if (selected) null else division.id) },
-                                label = { Text(division.name) }
+                when {
+                    state.isRefreshing && !state.hasAnyData -> {
+                        item(key = "skeleton") {
+                            ShimmerListSkeleton(count = 4)
+                        }
+                    }
+
+                    !state.hasAnyData -> {
+                        item(key = "empty_initial") {
+                            EmptyDataCard(
+                                title = "Расписание и результаты матчей",
+                                description = "Данные загружаются напрямую с сайта ${state.preferences.siteBaseUrl} и сохраняются в локальной базе Room. Нажмите «Обновить» или потяните экран вниз для синхронизации.",
+                                siteBaseUrl = state.preferences.siteBaseUrl,
+                                isRefreshing = state.isRefreshing,
+                                onRefreshClick = onRefresh
                             )
                         }
+                    }
 
-                        items(state.availableArenas, key = { "arena_$it" }) { arena ->
-                            val selected = state.filters.selectedArena == arena
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSelectArena(if (selected) null else arena) },
-                                label = { Text(arena) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.LocationOn,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                    divisionGroups.isEmpty() -> {
+                        item(key = "empty_filtered") {
+                            val selectedDate = state.filters.selectedDateLabel
+                            val otherTabCount = selectedDate?.let { state.matchCountsByDateAll[it] ?: 0 } ?: 0
+                            EmptyDataCard(
+                                title = if (selectedDate != null) {
+                                    "На $selectedDate матчей нет"
+                                } else {
+                                    when (state.filters.selectedMatchTab) {
+                                        MatchTab.ALL -> "Матчей не найдено"
+                                        MatchTab.UPCOMING -> "Предстоящих матчей не найдено"
+                                        MatchTab.LIVE -> "Сейчас активных матчей нет"
+                                        MatchTab.PAST -> "Завершённых матчей по фильтру нет"
+                                    }
+                                },
+                                description = when {
+                                    selectedDate != null && otherTabCount > 0 ->
+                                        "В выбранной вкладке матчей на $selectedDate нет, но на эту дату есть игры ($otherTabCount). Переключите вкладку «Все» или выберите другую дату."
+                                    hasActiveFilter ->
+                                        "Попробуйте выбрать другую дату в календаре или сбросить фильтры по дивизиону, арене и поиску."
+                                    state.filters.selectedMatchTab == MatchTab.LIVE ->
+                                        "Матчи в прямом эфире появятся здесь автоматически во время игрового дня ЧЛХЛ."
+                                    else ->
+                                        "Обновите данные, чтобы проверить актуальное расписание на ${state.preferences.siteBaseUrl}."
+                                },
+                                siteBaseUrl = state.preferences.siteBaseUrl,
+                                isRefreshing = state.isRefreshing,
+                                onRefreshClick = if (hasActiveFilter) onClearFilters else onRefresh
+                            )
+                        }
+                    }
+
+                    else -> {
+                        items(
+                            items = divisionGroups,
+                            key = { (division, _) -> "div_group_${division.id}" }
+                        ) { (division, divMatches) ->
+                            val expanded = collapsedDivisions[division.id] != true
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(0.8.dp, extended.cardBorder)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    FlashscoreDivisionHeader(
+                                        divisionName = division.name,
+                                        matchCount = divMatches.size,
+                                        expanded = expanded,
+                                        onToggleExpand = {
+                                            collapsedDivisions[division.id] = expanded
+                                        },
+                                        onOpenStandings = { onOpenDivisionStandings(division.id) }
                                     )
+                                    AnimatedVisibility(
+                                        visible = expanded,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            divMatches.forEach { match ->
+                                                HorizontalDivider(
+                                                    thickness = 0.75.dp,
+                                                    color = extended.cardBorder
+                                                )
+                                                FlashscoreMatchRow(
+                                                    match = match,
+                                                    favoriteTeamIds = state.preferences.favoriteTeamIds,
+                                                    showDateInTimeColumn = state.filters.selectedDateLabel == null,
+                                                    onClick = { onMatchClick(match.id) },
+                                                    onToggleFavoriteTeam = onToggleFavoriteTeam,
+                                                    onTeamClick = onTeamClick
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            )
-                        }
-                    }
-                }
-            }
-
-            when {
-                state.isRefreshing && !state.hasAnyData -> {
-                    item(key = "skeleton") {
-                        ShimmerListSkeleton(count = 4)
-                    }
-                }
-
-                !state.hasAnyData -> {
-                    item(key = "empty_initial") {
-                        EmptyDataCard(
-                            title = "Расписание и результаты матчей",
-                            description = "Данные загружаются напрямую с сайта ${state.preferences.siteBaseUrl} и сохраняются в локальной базе Room. Нажмите «Обновить» или потяните экран вниз для синхронизации.",
-                            siteBaseUrl = state.preferences.siteBaseUrl,
-                            isRefreshing = state.isRefreshing,
-                            onRefreshClick = onRefresh
-                        )
-                    }
-                }
-
-                groupedMatches.isEmpty() -> {
-                    item(key = "empty_filtered") {
-                        val selectedDate = state.filters.selectedDateLabel
-                        val otherTabCount = selectedDate?.let { state.matchCountsByDateAll[it] ?: 0 } ?: 0
-                        EmptyDataCard(
-                            title = if (selectedDate != null) {
-                                "На $selectedDate матчей нет"
-                            } else {
-                                when (state.filters.selectedMatchTab) {
-                                    MatchTab.UPCOMING -> "Предстоящих матчей не найдено"
-                                    MatchTab.LIVE -> "Сейчас активных матчей нет"
-                                    MatchTab.PAST -> "Завершённых матчей по фильтру нет"
-                                }
-                            },
-                            description = when {
-                                selectedDate != null && otherTabCount > 0 ->
-                                    "В текущем разделе матчей на $selectedDate нет, но на эту дату найдено игр в другом статусе ($otherTabCount). Переключите вкладку сверху или выберите другую дату в календаре."
-                                hasActiveFilter ->
-                                    "Попробуйте выбрать другую дату в календаре или сбросить фильтры по дивизиону, арене и поисковому запросу."
-                                else ->
-                                    "Обновите данные, чтобы проверить актуальное расписание на ${state.preferences.siteBaseUrl}."
-                            },
-                            siteBaseUrl = state.preferences.siteBaseUrl,
-                            isRefreshing = state.isRefreshing,
-                            onRefreshClick = if (hasActiveFilter) onClearFilters else onRefresh
-                        )
-                    }
-                }
-
-                else -> {
-                    groupedMatches.forEach { (dateLabel, dayMatches) ->
-                        stickyHeader(key = "date_header_$dateLabel") {
-                            MatchDateSectionHeader(
-                                dateLabel = dateLabel,
-                                count = dayMatches.size
-                            )
-                        }
-                        items(dayMatches, key = { it.id }) { match ->
-                            MatchCard(
-                                match = match,
-                                favoriteTeamIds = state.preferences.favoriteTeamIds,
-                                onClick = { onMatchClick(match.id) },
-                                onTeamClick = onTeamClick,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MatchDateSectionHeader(
-    dateLabel: String,
-    count: Int
-) {
-    val gamesWord = when {
-        count % 100 in 11..14 -> "матчей"
-        count % 10 == 1 -> "матч"
-        count % 10 in 2..4 -> "матча"
-        else -> "матчей"
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Outlined.CalendarToday,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = dateLabel,
-                style = TabularTimeStyle.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-        Text(
-            text = "$count $gamesWord",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -401,7 +494,7 @@ fun MatchCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = if (match.status == MatchStatus.LIVE) 1.5.dp else 1.dp,
-            color = if (match.status == MatchStatus.LIVE) extended.liveAccent.copy(alpha = 0.65f) else extended.cardBorder
+            color = if (match.status == MatchStatus.LIVE) extended.liveAccent.copy(alpha = 0.7f) else extended.cardBorder
         )
     ) {
         Column(

@@ -181,12 +181,6 @@ fun MatchCalendarWidget(
         }
     }
 
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "calendar_chevron_rotation"
-    )
-
     val stripDates = remember(availableDatesForTab, selectedDateLabel, matchCountsByDateForTab) {
         val list = availableDatesForTab.toMutableList()
         if (selectedDateLabel != null && list.none { it.first == selectedDateLabel }) {
@@ -195,92 +189,61 @@ fun MatchCalendarWidget(
         list
     }
 
-    Card(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
             .testTag("match_calendar_widget"),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selectedDateLabel != null || expanded) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                extended.cardBorder
-            }
-        )
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Заголовок календаря + быстрые действия
+            // Компактная лента дат в стиле Flashscore iOS + кнопка календаря
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-                    .testTag("calendar_toggle_header"),
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selectedDateLabel != null) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier.size(36.dp)
+                LazyRow(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("match_date_strip"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.CalendarMonth,
-                            contentDescription = null,
-                            tint = if (selectedDateLabel != null) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            modifier = Modifier.size(20.dp)
+                    item(key = "all_dates") {
+                        QuickDateCard(
+                            topLabel = "Все",
+                            mainLabel = "матчи",
+                            count = availableDatesForTab.sumOf { it.second },
+                            selected = selectedDateLabel == null,
+                            isToday = false,
+                            onClick = { onSelectDate(null) },
+                            tag = "date_strip_all"
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectedDate != null) {
-                            "${MatchCalendarHelper.formatDateLabel(selectedDate)} (${MatchCalendarHelper.shortWeekdayRu(selectedDate)})"
-                        } else if (selectedDateLabel != null) {
-                            selectedDateLabel
-                        } else {
-                            "Календарь матчей"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val subtitleText = when {
-                        selectedDateLabel != null -> {
-                            val count = matchCountsByDateForTab[selectedDateLabel] ?: 0
-                            if (count > 0) "Выбран день · матчей: $count" else "На эту дату матчей нет"
+                    items(stripDates, key = { it.first }) { (dateLabel, count) ->
+                        val parsed = MatchCalendarHelper.parseDateLabel(dateLabel)
+                        val isToday = dateLabel == todayLabel
+                        val topText = when {
+                            isToday -> "Сегодня"
+                            parsed != null -> MatchCalendarHelper.shortWeekdayRu(parsed)
+                            else -> "Дата"
                         }
-                        availableDatesForTab.isNotEmpty() -> {
-                            "Игровых дней: ${availableDatesForTab.size} · нажмите для выбора даты"
-                        }
-                        else -> "Нажмите, чтобы выбрать дату"
+                        val mainText = parsed?.let {
+                            "${it.dayOfMonth} ${MatchCalendarHelper.shortMonthRu(it.month)}"
+                        } ?: dateLabel.split(".").take(2).joinToString(".")
+                        QuickDateCard(
+                            topLabel = topText,
+                            mainLabel = mainText,
+                            count = count,
+                            selected = selectedDateLabel == dateLabel,
+                            isToday = isToday,
+                            onClick = {
+                                onSelectDate(if (selectedDateLabel == dateLabel) null else dateLabel)
+                            },
+                            tag = "date_strip_$dateLabel"
+                        )
                     }
-                    Text(
-                        text = subtitleText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (selectedDateLabel != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 if (selectedDateLabel != null) {
@@ -298,26 +261,21 @@ fun MatchCalendarWidget(
                         )
                     }
                 } else {
-                    TextButton(
+                    IconButton(
                         onClick = {
                             displayedYear = today.year
                             displayedMonthValue = today.monthValue
                             onSelectDate(todayLabel)
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .size(48.dp)
                             .testTag("calendar_today_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Today,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Сегодня",
-                            style = MaterialTheme.typography.labelMedium
+                            contentDescription = "Матчи на сегодня",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -326,55 +284,21 @@ fun MatchCalendarWidget(
                     onClick = { expanded = !expanded },
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("calendar_expand_btn")
+                        .testTag("calendar_toggle_header")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ExpandMore,
-                        contentDescription = if (expanded) "Свернуть календарь" else "Развернуть календарь",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.rotate(chevronRotation)
+                        imageVector = Icons.Outlined.CalendarMonth,
+                        contentDescription = if (expanded) "Свернуть календарь" else "Открыть календарь",
+                        tint = if (expanded || selectedDateLabel != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
-
-            // Быстрая горизонтальная лента игровых дат
-            if (stripDates.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.testTag("match_date_strip")
-                ) {
-                    item(key = "all_dates") {
-                        QuickDateCard(
-                            topLabel = "Все",
-                            mainLabel = "даты",
-                            count = availableDatesForTab.sumOf { it.second },
-                            selected = selectedDateLabel == null,
-                            isToday = false,
-                            onClick = { onSelectDate(null) },
-                            tag = "date_strip_all"
-                        )
-                    }
-                    items(stripDates, key = { it.first }) { (dateLabel, count) ->
-                        val parsed = MatchCalendarHelper.parseDateLabel(dateLabel)
-                        val topText = parsed?.let { MatchCalendarHelper.shortWeekdayRu(it) } ?: "Дата"
-                        val mainText = parsed?.let {
-                            "${it.dayOfMonth} ${MatchCalendarHelper.shortMonthRu(it.month)}"
-                        } ?: dateLabel.split(".").take(2).joinToString(".")
-                        QuickDateCard(
-                            topLabel = topText,
-                            mainLabel = mainText,
-                            count = count,
-                            selected = selectedDateLabel == dateLabel,
-                            isToday = dateLabel == todayLabel,
-                            onClick = {
-                                onSelectDate(if (selectedDateLabel == dateLabel) null else dateLabel)
-                            },
-                            tag = "date_strip_$dateLabel"
-                        )
-                    }
-                }
-            }
+            HorizontalDivider(color = extended.cardBorder)
 
             // Раскрываемая сетка календаря на месяц
             AnimatedVisibility(
@@ -619,34 +543,34 @@ private fun QuickDateCard(
 
     Surface(
         modifier = Modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(42.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .testTag(tag),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Column(horizontalAlignment = Alignment.Start) {
                 Text(
                     text = topLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
                     color = secondaryTextColor
                 )
                 Text(
                     text = mainLabel,
-                    style = TabularTimeStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    style = TabularTimeStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp),
                     color = primaryTextColor
                 )
             }
             if (count > 0) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(4.dp),
                     color = if (selected) {
                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
                     } else {
@@ -655,9 +579,9 @@ private fun QuickDateCard(
                 ) {
                     Text(
                         text = count.toString(),
-                        style = TabularStatStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                        style = TabularStatStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                         color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
             }
